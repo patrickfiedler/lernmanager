@@ -29,7 +29,7 @@
                 <option value="">-- Thema wählen --</option>
                 {% for unit in units %}
                 <option value="{{ unit.task_id }}" data-rubric="{{ unit.keyword }}">
-                    {{ unit.fach }}: {{ unit.name }}{% if unit.stufen %} (Stufe {{ unit.stufen|join(', ') }}{% if unit.has_seilbahn and unit.has_regular %} · Regulär + Seilbahn{% elif unit.has_seilbahn %} · nur Seilbahn{% endif %}){% endif %}
+                    {{ unit.fach }}: {{ unit.name }}{% if unit.multi_artifact %} — {{ unit.keyword }}{% endif %}{% if unit.stufen %} (Stufe {{ unit.stufen|join(', ') }}{% if unit.has_seilbahn and unit.has_regular %} · Regulär + Seilbahn{% elif unit.has_seilbahn %} · nur Seilbahn{% endif %}){% endif %}
                 </option>
                 {% endfor %}
             </select>

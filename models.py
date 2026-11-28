@@ -8093,15 +8093,14 @@ def record_llm_usage(student_id, question_type, tokens_used=0, *, model=None,
 GRADING_RESULT_STATUSES = {'imported', 'under_review', 'active', 'corrected', 'discarded', 'superseded'}
 
 
-def get_task_grading_keyword(task_id):
-    """The graded_artifact keyword to use as the grading-service rubric slug
-    for this task -- the LATEST subtask (highest reihenfolge) carrying a
-    graded_artifact wins, since MBI's growing-rubric pattern accumulates
-    criteria toward a capstone (conventions.md 'Growing rubric pattern'; the
-    keyword is shared across all subtasks in the chain, but the last one's
-    criteria list is the authoritative superset). None if the task has no
-    graded_artifact anywhere."""
-    keyword = None
+def get_task_grading_keywords(task_id):
+    """Every distinct graded_artifact keyword of this task, in subtask order.
+
+    A task may hold several artifacts, each with its own rubric slug (MBI Kl.6
+    "2 - Mein digitaler Alltag": Wetterbericht + Sprechstunde). Subtasks sharing
+    a keyword form one growing-rubric chain (conventions.md 'Growing rubric
+    pattern') and count once. Empty list if the task has no graded_artifact."""
+    keywords = []
     for st in get_subtasks(task_id):  # already ordered by reihenfolge ascending
         if not st.get('graded_artifact_json'):
             continue
@@ -8109,9 +8108,10 @@ def get_task_grading_keyword(task_id):
             ga = json.loads(st['graded_artifact_json'])
         except (json.JSONDecodeError, TypeError):
             continue
-        if ga.get('keyword'):
-            keyword = ga['keyword']
-    return keyword
+        keyword = ga.get('keyword')
+        if keyword and keyword not in keywords:
+            keywords.append(keyword)
+    return keywords
 
 
 def list_tasks_with_graded_artifact():
@@ -8144,15 +8144,22 @@ def list_grading_units():
     result belongs to is decided per student at import time
     (resolve_task_for_student), not by the picker.
 
+    A task with several artifacts yields one entry per keyword; multi_artifact
+    tells the template to name the keyword, since the topic name alone no
+    longer tells the entries apart.
+
     Returns dicts with: keyword, task_id (representative, recorded on the
-    grading_run), task_ids, fach, name, stufen, has_seilbahn, has_regular.
+    grading_run), task_ids, fach, name, stufen, has_seilbahn, has_regular,
+    multi_artifact.
     """
     by_keyword = {}
+    multi = set()
     for t in list_tasks_with_graded_artifact():
-        keyword = get_task_grading_keyword(t['id'])
-        if not keyword:
-            continue
-        by_keyword.setdefault(keyword, []).append(t)
+        keywords = get_task_grading_keywords(t['id'])
+        if len(keywords) > 1:
+            multi.update(keywords)
+        for keyword in keywords:
+            by_keyword.setdefault(keyword, []).append(t)
 
     units = []
     for keyword, tasks in by_keyword.items():
@@ -8171,22 +8178,23 @@ def list_grading_units():
             'stufen': stufen,
             'has_seilbahn': any(t.get('is_seilbahn') for t in tasks),
             'has_regular': bool(regular),
+            'multi_artifact': keyword in multi,
         })
-    units.sort(key=lambda u: (u['fach'] or '', u['stufen'], u['name'] or ''))
+    units.sort(key=lambda u: (u['fach'] or '', u['stufen'], u['name'] or '', u['keyword']))
     return units
 
 
 def get_tasks_by_grading_keyword(rubric):
-    """Every task id whose graded_artifact keyword chain matches this rubric
-    slug. More than one is normal (Seilbahn twin, per-Klassenstufe copies)."""
+    """Every task id carrying this rubric slug on any of its subtasks.
+    More than one is normal (Seilbahn twin, per-Klassenstufe copies)."""
     return sorted(
         t['id'] for t in list_tasks_with_graded_artifact()
-        if get_task_grading_keyword(t['id']) == rubric
+        if rubric in get_task_grading_keywords(t['id'])
     )
 
 
 def get_task_by_grading_keyword(rubric):
-    """Reverse of get_task_grading_keyword, for import_grading_callback's
+    """Reverse of get_task_grading_keywords, for import_grading_callback's
     auto-created runs. Returns the representative task id of the matching
     rubric, or None when nothing matches.
 

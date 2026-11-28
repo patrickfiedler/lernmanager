@@ -27,19 +27,48 @@ def _task_with_graded_artifact(keyword="unit-3-bilder-entdecken", reihenfolge=1)
     return task_id
 
 
-def test_get_task_grading_keyword_returns_latest_subtasks_keyword(db):
+def test_get_task_grading_keywords_dedupes_chain(db):
     task_id = models.create_task("Bilder entdecken", "desc", "lz", "MBI", "6", "pflicht")
     models.create_subtask(task_id, "Aufgabe 1", reihenfolge=1,
                            graded_artifact_json=json.dumps({"keyword": "unit-3-bilder-entdecken"}))
     models.create_subtask(task_id, "Aufgabe 2", reihenfolge=2,
                            graded_artifact_json=json.dumps({"keyword": "unit-3-bilder-entdecken"}))
-    assert models.get_task_grading_keyword(task_id) == "unit-3-bilder-entdecken"
+    assert models.get_task_grading_keywords(task_id) == ["unit-3-bilder-entdecken"]
 
 
-def test_get_task_grading_keyword_none_when_no_graded_artifact(db):
+def test_get_task_grading_keywords_empty_when_no_graded_artifact(db):
     task_id = models.create_task("Plain unit", "desc", "lz", "MBI", "6", "pflicht")
     models.create_subtask(task_id, "Aufgabe 1", reihenfolge=1)
-    assert models.get_task_grading_keyword(task_id) is None
+    assert models.get_task_grading_keywords(task_id) == []
+
+
+def _task_with_two_artifacts():
+    """MBI Kl.6 '2 - Mein digitaler Alltag': Wetterbericht (subtask 5) and
+    Sprechstunde (subtask 7) are separate artifacts with separate rubrics."""
+    task_id = models.create_task("2 - Mein digitaler Alltag", "desc", "lz", "MBI", "6", "pflicht")
+    for pos, kw in ((5, "2-mein-medien-wetterbericht"), (7, "2-meine-sprechstunde")):
+        models.create_subtask(task_id, f"Aufgabe {pos}", reihenfolge=pos,
+                               graded_artifact_json=json.dumps({"keyword": kw}))
+    return task_id
+
+
+def test_task_with_two_artifacts_offers_both(db):
+    task_id = _task_with_two_artifacts()
+    assert models.get_task_grading_keywords(task_id) == [
+        "2-mein-medien-wetterbericht", "2-meine-sprechstunde"]
+    units = {u["keyword"]: u for u in models.list_grading_units()}
+    assert set(units) == {"2-mein-medien-wetterbericht", "2-meine-sprechstunde"}
+    assert all(u["multi_artifact"] and u["task_ids"] == [task_id] for u in units.values())
+    # the earlier keyword resolves too, so a callback for it can be imported
+    assert models.get_task_by_grading_keyword("2-mein-medien-wetterbericht") == task_id
+    assert models.get_tasks_by_grading_keyword("2-meine-sprechstunde") == [task_id]
+
+
+def test_single_artifact_unit_not_marked_multi(db):
+    _task_with_graded_artifact(keyword="shared-keyword")
+    _task_with_graded_artifact(keyword="shared-keyword")
+    (unit,) = models.list_grading_units()
+    assert unit["multi_artifact"] is False
 
 
 def test_list_tasks_with_graded_artifact_excludes_plain_tasks(db):
