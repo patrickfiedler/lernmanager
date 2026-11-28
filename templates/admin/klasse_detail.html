@@ -210,6 +210,28 @@
     </div>
 </div>
 
+<div class="card">
+    <div class="card-header">✍️ Freitext im Aufwärmen</div>
+    <div style="padding: 0.75rem;">
+        <p style="margin-bottom: 0.75rem; font-size: 0.9rem; color: #4b5563;">
+            Nimmt Freitext-Fragen aus Quizzen und Checkpoints ins Aufwärmen und Üben auf, höchstens eine von drei
+            Aufwärm-Fragen. Jede Antwort wird von der KI bewertet: ein paar Sekunden Wartezeit, und sie zählt gegen das
+            stündliche KI-Limit. Ohne Haken bleibt das Aufwärmen bei Fragen mit sofortiger Rückmeldung.
+        </p>
+        <form method="POST" action="{{ url_for('admin_klasse_warmup_freitext', klasse_id=klasse.id) }}" class="flex gap-1 flex-center">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="on" value="{{ '0' if klasse.warmup_freitext else '1' }}">
+            {% if klasse.warmup_freitext %}
+            <button type="submit" class="btn btn-secondary">Ausschalten</button>
+            <span style="color: #10b981; font-weight: 500;">✅ An</span>
+            {% else %}
+            <button type="submit" class="btn btn-secondary">Einschalten</button>
+            <span style="color: #6b7280;">⬜ Aus</span>
+            {% endif %}
+        </form>
+    </div>
+</div>
+
 <!-- Students List -->
 
 <div class="card">

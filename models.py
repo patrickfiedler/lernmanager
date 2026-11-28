@@ -182,7 +182,8 @@ def init_db():
                 artifact_gate_required INTEGER NOT NULL DEFAULT 1,
                 klassenstufe INTEGER DEFAULT NULL,
                 kurs_code TEXT DEFAULT NULL,
-                show_completed_topics INTEGER NOT NULL DEFAULT 0
+                show_completed_topics INTEGER NOT NULL DEFAULT 0,
+                warmup_freitext INTEGER NOT NULL DEFAULT 0  -- migrate_091: free text in the warm-up
             );
 
             -- Students (Schüler)
@@ -7974,6 +7975,21 @@ def get_all_student_artifact_files_for_student(student_id):
     ]
 
 
+def set_klasse_warmup_freitext(klasse_id, on: bool):
+    """Let this class's warm-up include free-text questions (at most one of three)."""
+    with db_session() as conn:
+        conn.execute("UPDATE klasse SET warmup_freitext = ? WHERE id = ?", (1 if on else 0, klasse_id))
+
+
+def student_has_warmup_freitext(student_id):
+    """True if any class of the student has free text in the warm-up switched on.
+    The warm-up belongs to the student, not to a class, so one class is enough."""
+    with db_session() as conn:
+        return conn.execute(
+            "SELECT 1 FROM student_klasse sk JOIN klasse k ON k.id = sk.klasse_id "
+            "WHERE sk.student_id = ? AND k.warmup_freitext = 1 LIMIT 1", (student_id,)).fetchone() is not None
+
+
 def set_klasse_show_completed_topics(klasse_id, show: bool):
     """Set whether the student dashboard lists this class's finished Themen."""
     with db_session() as conn:
@@ -9735,7 +9751,7 @@ def _quiz_json_to_pool_entries(task_id, subtask_id, quiz_json, topic_name, compl
     return entries
 
 
-def get_warmup_question_pool(student_id, include_short_answer=False):
+def get_warmup_question_pool(student_id, include_short_answer=False, quiz_free_text=False):
     """Build the warm-up/practice question pool for one student.
 
     A question only enters the pool if the student actually sat the quiz it
@@ -9753,6 +9769,8 @@ def get_warmup_question_pool(student_id, include_short_answer=False):
     get their own source: a finished, non-superseded checkpoint_attempt admits
     its questions. include_short_answer (practice mode only) lets their
     free-text questions in too -- most Chemie checkpoint questions are free text.
+    quiz_free_text lets short_answer questions of ordinary quizzes in as well: only
+    for a class with klasse.warmup_freitext (student_has_warmup_freitext).
 
     Returns list of dicts: [{task_id, subtask_id, question_index, question, topic_name}, ...]
     Filters out short_answer/long_answer questions (too slow for quick warm-up)
@@ -9782,7 +9800,8 @@ def get_warmup_question_pool(student_id, include_short_answer=False):
         for topic in attempted_topics:
             pool.extend(_quiz_json_to_pool_entries(
                 topic['task_id'], None, topic['quiz_json'], topic['name'],
-                student_path=student_path, fach=topic['fach']))
+                student_path=student_path, fach=topic['fach'],
+                allow_short_answer=quiz_free_text))
 
         # 2. Aufgabe quizzes the student has actually attempted
         attempted_subtasks = conn.execute('''
@@ -9802,7 +9821,7 @@ def get_warmup_question_pool(student_id, include_short_answer=False):
             pool.extend(_quiz_json_to_pool_entries(
                 sub['task_id'], sub['subtask_id'], sub['quiz_json'], sub['topic_name'],
                 completed_at=sub['completed_at'], student_path=student_path,
-                fach=sub['fach']))
+                fach=sub['fach'], allow_short_answer=quiz_free_text))
 
         # 2b. Checkpoints the student has finished -- question by question.
         #
@@ -9928,7 +9947,8 @@ def get_warmup_question_pool(student_id, include_short_answer=False):
             pool.extend(e for e in _quiz_json_to_pool_entries(
                 sub['task_id'], sub['subtask_id'], sub['quiz_json'], sub['topic_name'],
                 student_path=student_path, fach=sub['fach'],
-                allow_short_answer=include_short_answer and is_checkpoint,
+                allow_short_answer=(include_short_answer and is_checkpoint)
+                or (quiz_free_text and not is_checkpoint),
                 checkpoint=sub if is_checkpoint else None)
                 if excluded is None or excluded.at(e['question_index']) is None)
 
@@ -9972,7 +9992,8 @@ def get_warmup_question_pool(student_id, include_short_answer=False):
 LEITNER_INTERVALS = [0, 1, 3, 7, 14]
 
 
-def select_warmup_questions(student_id, pool, difficulty='easy', count=2, respect_intervals=True):
+def select_warmup_questions(student_id, pool, difficulty='easy', count=2, respect_intervals=True,
+                            max_free_text=None):
     """Select questions from pool based on difficulty and history.
 
     Difficulty (per-student, not per-question):
@@ -9982,6 +10003,8 @@ def select_warmup_questions(student_id, pool, difficulty='easy', count=2, respec
 
     respect_intervals: if True, only "due" questions are eligible (Leitner intervals).
       Set False for practice mode where students actively seek extra review.
+    max_free_text: at most this many short_answer questions (warm-up: 1, each is an
+      LLM call). The next question in priority order takes a skipped one's place.
     """
     if not pool:
         return []
@@ -10029,10 +10052,10 @@ def select_warmup_questions(student_id, pool, difficulty='easy', count=2, respec
     if not bucket:
         return []
 
-    return _prioritize_questions(bucket, history, today.strftime('%Y-%m-%d'), count)
+    return _prioritize_questions(bucket, history, today.strftime('%Y-%m-%d'), count, max_free_text)
 
 
-def _prioritize_questions(bucket, history, today, count):
+def _prioritize_questions(bucket, history, today, count, max_free_text=None):
     """Prioritize questions within a difficulty bucket.
 
     Tier 1: Previously incorrect (need reinforcement most)
@@ -10067,10 +10090,15 @@ def _prioritize_questions(bucket, history, today, count):
     random.shuffle(tier3)
 
     selected = []
+    free_text = 0
     for tier in [tier1, tier2, tier3]:
         for q in tier:
             if len(selected) >= count:
                 break
+            if q['question'].get('type') == 'short_answer':
+                if max_free_text is not None and free_text >= max_free_text:
+                    continue
+                free_text += 1
             selected.append(q)
         if len(selected) >= count:
             break

@@ -1859,6 +1859,17 @@ def admin_klasse_show_completed_topics(klasse_id):
     return redirect(url_for('admin_klasse_detail', klasse_id=klasse_id))
 
 
+@app.route('/admin/klasse/<int:klasse_id>/warmup-freitext', methods=['POST'])
+@staff_required
+def admin_klasse_warmup_freitext(klasse_id):
+    """Toggle free-text questions in this class's warm-up."""
+    permissions.require_klasse(klasse_id)
+    on = request.form.get('on') == '1'
+    models.set_klasse_warmup_freitext(klasse_id, on)
+    flash(f"Freitext im Aufwärmen {'an' if on else 'aus'}.", 'success')
+    return redirect(url_for('admin_klasse_detail', klasse_id=klasse_id))
+
+
 @app.route('/admin/klasse/<int:klasse_id>/loeschen', methods=['POST'])
 @admin_required
 def admin_klasse_loeschen(klasse_id):
@@ -5776,7 +5787,7 @@ def student_dashboard():
         )
 
     # Check if practice mode has questions available
-    has_warmup_pool = bool(models.get_warmup_question_pool(student_id, include_short_answer=True))
+    has_warmup_pool = bool(_warmup_pool(student_id, 'practice'))
 
     return render_template('student/dashboard.html', student=student, klassen=klassen,
                            tasks_by_klasse=tasks_by_klasse,
@@ -8582,8 +8593,9 @@ def student_warmup():
     if models.has_done_warmup_today(student_id):
         return redirect(url_for('student_dashboard'))
 
-    pool = models.get_warmup_question_pool(student_id)
-    questions = models.select_warmup_questions(student_id, pool, difficulty='mixed', count=3) if pool else []
+    pool = _warmup_pool(student_id, 'warmup')
+    questions = models.select_warmup_questions(student_id, pool, difficulty='mixed', count=3,
+                                               max_free_text=1) if pool else []
     # Once per visit, also when nothing is due: pool size over time, and "offered"
     # vs. warmup_session (finished/skipped) shows who left without either.
     models.log_analytics_event('warmup_offered', student_id, 'student',
@@ -8595,6 +8607,20 @@ def student_warmup():
     return render_template('student/warmup.html', student=student,
                            questions_json=questions_json,
                            llm_enabled=config.LLM_ENABLED)
+
+
+def _warmup_pool(student_id, phase):
+    """The question pool for the warm-up ('warmup') or practice ('practice').
+
+    Free text: practice always admits checkpoint free text. A class with
+    klasse.warmup_freitext admits free text from checkpoints and ordinary quizzes
+    in both phases (Chemie 2026-11-18). One place, so the page and the answer
+    endpoint can never build different pools.
+    """
+    free_text = models.student_has_warmup_freitext(student_id)
+    return models.get_warmup_question_pool(
+        student_id, include_short_answer=phase == 'practice' or free_text,
+        quiz_free_text=free_text)
 
 
 @app.route('/schueler/aufwaermen/antwort', methods=['POST'])
@@ -8611,10 +8637,9 @@ def student_warmup_answer():
     question_index = data.get('question_index')
     answer = data.get('answer')
 
-    # Rebuild the question from source to prevent client-side tampering.
-    # Practice admits free-text checkpoint questions, the warm-up does not.
-    pool = models.get_warmup_question_pool(
-        student_id, include_short_answer=data.get('phase') == 'practice')
+    # Rebuild the question from source to prevent client-side tampering --
+    # the same pool the page was built from (_warmup_pool).
+    pool = _warmup_pool(student_id, 'practice' if data.get('phase') == 'practice' else 'warmup')
     matched = None
     for item in pool:
         if (item['task_id'] == task_id and
@@ -8716,7 +8741,7 @@ def student_practice():
     mode = request.args.get('mode', 'random')
     topic_slug = request.args.get('thema')
 
-    pool = models.get_warmup_question_pool(student_id, include_short_answer=True)
+    pool = _warmup_pool(student_id, 'practice')
     if not pool:
         flash('Noch keine Fragen zum Üben verfügbar.', 'info')
         return redirect(url_for('student_dashboard'))

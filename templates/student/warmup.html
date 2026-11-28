@@ -99,6 +99,18 @@
             area.appendChild(input);
             if (window.Zeichenleiste) window.Zeichenleiste.attach(input, q.fach);
             setTimeout(() => input.focus(), 50);
+        } else if (q.type === 'short_answer') {
+            // Free text, only for a class with klasse.warmup_freitext. Same id and
+            // handling as in practice.html; Enter makes a new line.
+            const textarea = document.createElement('textarea');
+            textarea.className = 'form-control';
+            textarea.id = 'fill-input';
+            textarea.rows = 6;
+            textarea.placeholder = 'Antwort in ganzen Sätzen...';
+            textarea.setAttribute('enterkeyhint', 'enter');
+            area.appendChild(textarea);
+            if (window.Zeichenleiste) window.Zeichenleiste.attach(textarea, q.fach);
+            setTimeout(() => textarea.focus(), 50);
         } else if (QuizInteractive.supports(q.type)) {
             // Drag-or-tap renderer, shared with the quiz form and the checkpoint
             // (static/js/quiz_interactive.js).
@@ -175,7 +187,7 @@
                 fbBox.appendChild(solutionLine);
             }
             fbBox.style.display = 'block';
-        } else if (q.type === 'fill_blank') {
+        } else if (q.type === 'fill_blank' || q.type === 'short_answer') {
             // Fill-blank: show answer with colored left border + emoji (matches quiz_result.html)
             var inputEl = document.getElementById('fill-input');
             var studentText = inputEl ? inputEl.value : '';
@@ -272,7 +284,7 @@
         const q = questions[currentIdx];
         let answer;
 
-        if (q.type === 'fill_blank') {
+        if (q.type === 'fill_blank' || q.type === 'short_answer') {
             answer = document.getElementById('fill-input').value;
         } else if (QuizInteractive.supports(q.type)) {
             answer = QuizInteractive.getAnswer(document.getElementById('answer-area'), q);
