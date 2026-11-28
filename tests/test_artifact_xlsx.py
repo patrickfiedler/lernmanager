@@ -152,3 +152,41 @@ def test_added_cells_without_template_only_warns():
     gate = {'format': ['.xlsx'], 'min_added_cells': 2, 'template_material': 'weg.xlsx'}
     result = artifact_checker.check_gate(FILLED, 'n.xlsx', gate, lambda name: None)
     assert result['passed'] and 'Vorlage zum Vergleich nicht gefunden' in result['warnings']
+
+
+def _chart_block(plot_area, title_runs=('Noten',)):
+    import xml.etree.ElementTree as ET
+    import artifact_processor
+    runs = ''.join(f'<a:r><a:t>{r}</a:t></a:r>' for r in title_runs)
+    xml = ('<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" '
+           'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><c:chart>'
+           f'<c:title><c:tx><c:rich><a:p>{runs}</a:p></c:rich></c:tx></c:title>'
+           f'<c:plotArea><c:layout/>{plot_area}</c:plotArea></c:chart></c:chartSpace>')
+    return artifact_processor._xlsx_chart_block(ET.fromstring(xml), 1, 'Noten')
+
+
+def test_combo_chart_lists_every_type():
+    """grading-with-llm 2026-11-04: columns + line read as 'säule' only, and a
+    gate with chart_types: [linie] rejected a real Excel Klimadiagramm."""
+    b = _chart_block('<c:barChart><c:barDir val="col"/></c:barChart><c:lineChart/>')
+    assert b['chart_types'] == ['säule', 'linie']
+    assert b['chart_type'] == 'säule + linie'
+
+
+def test_gate_accepts_combo_chart_for_its_second_type():
+    import artifact_checker
+    base = make_xlsx([('A1', 'Monat', None), ('B1', 20, None)], chart={'kind': 'barChart'})
+    combo = _chart_xml().replace('<c:barChart><c:barDir val="col"/></c:barChart>',
+                                 '<c:barChart><c:barDir val="col"/></c:barChart><c:lineChart/>')
+    src, buf = zipfile.ZipFile(io.BytesIO(base)), io.BytesIO()
+    with zipfile.ZipFile(buf, 'w') as out:
+        for name in src.namelist():
+            out.writestr(name, combo if name == 'xl/charts/chart1.xml' else src.read(name))
+    result = artifact_checker.check_gate(buf.getvalue(), 'klima.xlsx',
+                                         {'format': ['.xlsx'], 'chart_types': ['linie']})
+    assert result['passed'], result['details']
+
+
+def test_title_runs_of_one_paragraph_join_without_space():
+    b = _chart_block('<c:lineChart/>', title_runs=("Manaus 3°6'", ' S'))
+    assert b['text'] == "Manaus 3°6' S"

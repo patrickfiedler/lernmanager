@@ -752,23 +752,36 @@ def _xlsx_cell_value(c, shared: list) -> str:
 
 
 def _xlsx_chart_block(root, index: int, sheet: str) -> dict:
+    """One chart. A combo chart (columns + line) has one element per type in
+    <c:plotArea>: chart_types lists all of them, in order, for the gate's
+    chart_types check; chart_type is the display text ('säule + linie')."""
     plot = root.find(f'.//{{{_C}}}plotArea')
-    chart_type = ''
+    types = []
     for child in (plot if plot is not None else []):
         local = child.tag.rsplit('}', 1)[-1]
         if local in ('barChart', 'bar3DChart'):
             d = child.find(f'{{{_C}}}barDir')
-            chart_type = 'balken' if d is not None and d.get('val') == 'bar' else 'säule'
-        elif local in _CHART_TYPES:
-            chart_type = _CHART_TYPES[local]
-        if chart_type:
-            break
+            kind = 'balken' if d is not None and d.get('val') == 'bar' else 'säule'
+        else:
+            kind = _CHART_TYPES.get(local)
+        if kind and kind not in types:
+            types.append(kind)
     title = root.find(f'{{{_C}}}chart/{{{_C}}}title')
-    title_text = ' '.join(t.text or '' for t in title.iter(f'{{{_A}}}t')).strip() if title is not None else ''
-    b = block(title_text, 'sheet', 'chart', index)
+    b = block(_drawing_text(title), 'sheet', 'chart', index)
     b['sheet'] = sheet
-    b['chart_type'] = chart_type
+    b['chart_types'] = types
+    b['chart_type'] = ' + '.join(types)
     return b
+
+
+def _drawing_text(node) -> str:
+    """Text of a DrawingML text body: runs of one paragraph (<a:p>) joined as they
+    are -- Excel splits a word into runs at a format change ("3°6'" + " S") --,
+    paragraphs joined by a space."""
+    if node is None:
+        return ''
+    paragraphs = [''.join(t.text or '' for t in p.iter(f'{{{_A}}}t')) for p in node.iter(f'{{{_A}}}p')]
+    return ' '.join(p.strip() for p in paragraphs if p.strip())
 
 
 def extract_xlsx_blocks(file_bytes: bytes) -> list:

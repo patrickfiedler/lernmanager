@@ -504,7 +504,7 @@ def _check_spreadsheet(file_bytes: bytes, config: dict, load_template=None) -> d
 
     wanted = [str(t).strip().lower() for t in config.get('chart_types', []) if str(t).strip()]
     if wanted:
-        if any(b['chart_type'] in wanted for b in charts):
+        if any(t in wanted for b in charts for t in b.get('chart_types', [])):
             matches.append(f"Diagrammart passt ({', '.join(wanted)}) ✓")
         else:
             issues.append(f"Kein Diagramm der Art: {' oder '.join(wanted)}")
