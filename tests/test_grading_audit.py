@@ -229,3 +229,28 @@ def test_non_submitter_row_offers_the_class_too(app, client, as_admin):
     html = client.get(f'/admin/grading-run/{run_id}').get_data(as_text=True)
     assert f'/admin/grading-result/{rid}/klasse' in html
     assert f'<option value="{klasse}"' in html and 'Altklasse' in html  # macro sees the page's klassen
+
+
+class _Ok:
+    def __enter__(self): return self
+    def __exit__(self, *a): return False
+
+
+def test_delete_run_also_deletes_stored_corrections(db, monkeypatch):
+    """Request 2026-11-02 (grading-with-llm): without DELETE /corrections a deleted
+    run's corrections keep being reused on the same text until 1 August."""
+    run_id, _, _ = _run(job_id="d4")
+    monkeypatch.setattr(config, 'GRADING_SERVICE_URL', 'http://service')
+    with patch('urllib.request.urlopen', return_value=_Ok()) as mock_open:
+        assert models.delete_grading_run(run_id, _admin()) is True
+    calls = [(c.args[0].get_method(), c.args[0].full_url) for c in mock_open.call_args_list]
+    assert calls == [('DELETE', 'http://service/jobs/d4'), ('DELETE', 'http://service/corrections/d4')]
+
+
+def test_routine_purge_keeps_corrections(db, monkeypatch):
+    run_id, _, _ = _run(job_id="d5")
+    monkeypatch.setattr(config, 'GRADING_SERVICE_URL', 'http://service')
+    with patch('urllib.request.urlopen', return_value=_Ok()) as mock_open:
+        models.purge_grading_run_media(run_id)
+    urls = [c.args[0].full_url for c in mock_open.call_args_list]
+    assert urls == ["http://service/jobs/d5"]

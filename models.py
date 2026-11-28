@@ -8393,11 +8393,24 @@ def purge_grading_run_media(run_id):
 
 def _delete_grading_job(job_id):
     """Drop the job and its files on the grading service. False if the service
-    could not be reached (or refused); nothing to do counts as done."""
+    could not be reached (or refused); nothing to do counts as done.
+    Leaves the stored teacher corrections alone: the routine purge calls this too,
+    and corrections are meant to outlive the files (result store)."""
+    return _delete_on_grading_service(f"/jobs/{job_id}", job_id)
+
+
+def _delete_grading_corrections(job_id):
+    """Drop the teacher corrections the service stored for this job, so they are
+    no longer reused on the same text in later runs. Only for a run deleted for
+    good, never in the routine purge."""
+    return _delete_on_grading_service(f"/corrections/{job_id}", job_id)
+
+
+def _delete_on_grading_service(path, job_id):
     if not config.GRADING_SERVICE_URL or not job_id:
         return True
     req = urllib.request.Request(
-        f"{config.GRADING_SERVICE_URL}/jobs/{job_id}",
+        f"{config.GRADING_SERVICE_URL}{path}",
         method='DELETE',
         headers={'Authorization': f"Bearer {config.GRADING_SERVICE_TOKEN}"},
     )
@@ -9376,6 +9389,8 @@ def delete_grading_run(run_id, admin_id):
     Lernmanager shows students no grading_result, so this takes nothing from
     them; printed slips are out of reach anyway. A result this run had replaced
     gets its place back -- otherwise the student would have no active one left.
+    Also deletes the teacher corrections the service stored for this job, or they
+    would keep being reused on the same text until 1 August.
     Returns False if the service could not be reached: its copy then stays."""
     import shutil
     run = get_grading_run(run_id)
@@ -9397,7 +9412,10 @@ def delete_grading_run(run_id, admin_id):
         _insert_grading_audit(conn, admin_id, 'delete_run', uuid.uuid4().hex, run_id, run['display_name'],
                               summary=f"{len(results)} Ergebnisse, davon {released} freigegeben")
     shutil.rmtree(os.path.join(_grading_upload_dir(), str(run_id)), ignore_errors=True)
-    return _delete_grading_job(run['job_id'])
+    # Both calls always run: a failed job delete must not keep the corrections alive.
+    job_gone = _delete_grading_job(run['job_id'])
+    corrections_gone = _delete_grading_corrections(run['job_id'])
+    return job_gone and corrections_gone
 
 
 # --- Audit log + undo (migrate_072, Patrick 2026-11-02) ---
