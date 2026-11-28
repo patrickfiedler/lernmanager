@@ -6282,17 +6282,34 @@ def _template_loader(task_id):
     on anything unexpected; artifact_checker fails the check soft.
     """
     def load(name):
-        if not name or not task_id:
-            return None
-        for mat in models.get_materials(task_id):
-            pfad = mat.get('pfad') or ''
-            if pfad in (name,) or os.path.basename(pfad) == name:
-                path = os.path.join(config.UPLOAD_FOLDER, pfad)
-                if os.path.isfile(path):
-                    with open(path, 'rb') as fh:
-                        return fh.read()
+        mat = _template_material(task_id, name)
+        if mat:
+            path = os.path.join(config.UPLOAD_FOLDER, mat['pfad'])
+            if os.path.isfile(path):
+                with open(path, 'rb') as fh:
+                    return fh.read()
         return None
     return load
+
+
+def _template_material(task_id, name):
+    """The topic's material row a gate's template_material names, or None."""
+    if not name or not task_id:
+        return None
+    for mat in models.get_materials(task_id):
+        pfad = mat.get('pfad') or ''
+        if pfad == name or os.path.basename(pfad) == name:
+            return mat
+    return None
+
+
+def _with_template_placeholders(gate_config, task_id):
+    """gate_config plus the template material's placeholders (migrate_092), which
+    artifact_checker turns into hints. A copy: the stored gate stays as authored."""
+    mat = _template_material(task_id, gate_config.get('template_material'))
+    if not mat or not mat.get('placeholders_json'):
+        return gate_config
+    return {**gate_config, 'placeholders': json.loads(mat['placeholders_json'])}
 
 
 def _artifact_format_error(filename, file_bytes):
@@ -6492,7 +6509,8 @@ def student_artifact_gate_check(slug, position):
     if format_error:
         return jsonify({'error': format_error}), 400
     try:
-        result = artifact_checker.check_gate(file_bytes, filename, gate_config,
+        result = artifact_checker.check_gate(file_bytes, filename,
+                                             _with_template_placeholders(gate_config, task['task_id']),
                                              _template_loader(task['task_id']))
     except Exception as e:
         return jsonify({'error': f'Datei konnte nicht gelesen werden: {e}'}), 400

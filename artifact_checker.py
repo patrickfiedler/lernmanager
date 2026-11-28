@@ -6,6 +6,7 @@ and what already looks good.
 """
 
 import io
+import re
 import zipfile
 import json
 from difflib import SequenceMatcher
@@ -187,8 +188,36 @@ def _rule_label(rule: dict) -> str:
     return 'Abschnitt' if rule.get('kind') == 'heading' else 'Text'
 
 
+# Own text a student typed into a placeholder without deleting the brackets:
+# "[Lina]". At least one letter, so a source number "[1]" is left alone.
+_BRACKETED = re.compile(r'\[([^\[\]\n]{0,60}[A-Za-zÄÖÜäöüß][^\[\]\n]{0,60})\]')
+
+
+def _check_placeholders(blocks: list, config: dict, warnings: list):
+    """Hints, never failures: template placeholders still in the file, and own
+    text left in square brackets. config['placeholders'] is not authored in the
+    gate -- the route takes it from the template material (material.placeholders_json).
+    Only for a template with placeholders, so free documents are not searched for
+    brackets at all."""
+    placeholders = config.get('placeholders') or []
+    if not placeholders:
+        return
+    text = '\n'.join(b['text'] for b in blocks if b.get('text'))
+    left = [p for p in placeholders if p in text]
+    for p in left:
+        warnings.append(f'Hier fehlt noch etwas: „{p}“ steht noch so da wie in der Vorlage')
+    own = []
+    for m in _BRACKETED.finditer(text):
+        if m.group(0) not in placeholders and m.group(0) not in own:
+            own.append(m.group(0))
+    for o in own[:3]:
+        warnings.append(f'Lösche die eckigen Klammern: „{o}“')
+
+
 def _check_text_rules(blocks: list, config: dict, issues: list, matches: list, warnings: list):
-    """Apply required_text, forbidden_text and expect_content_in to blocks."""
+    """Apply required_text, forbidden_text and expect_content_in to blocks,
+    and the placeholder hints (_check_placeholders)."""
+    _check_placeholders(blocks, config, warnings)
     threshold = config.get('title_match_threshold', 0.6)
 
     for entry in config.get('required_text', []):

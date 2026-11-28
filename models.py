@@ -312,6 +312,7 @@ def init_db():
                 school_only INTEGER NOT NULL DEFAULT 0,  -- 1=only downloadable from school network (network gate)
                 label TEXT,  -- migrate_063: short name ("Bild A") that replaces {key.N} placeholders
                 klasse_ids TEXT,  -- migrate_076: JSON list of klasse ids that see it, NULL = all
+                placeholders_json TEXT,  -- migrate_092: template texts to replace, e.g. ["[Dein Name]"]
                 FOREIGN KEY (task_id) REFERENCES task(id) ON DELETE CASCADE
             );
 
@@ -2939,6 +2940,8 @@ def export_task_to_dict(task_id):
                 mat_data['label'] = material['label']
             if material['klassen']:
                 mat_data['klassen'] = material['klassen']
+            if material.get('placeholders_json'):
+                mat_data['placeholders'] = json.loads(material['placeholders_json'])
             # Include subtask_indices if material has specific assignments
             assigned_subtask_ids = material_assignments.get(material['id'])
             if assigned_subtask_ids:
@@ -3699,14 +3702,16 @@ def get_material(material_id):
 
 
 def create_material(task_id, typ, pfad, beschreibung='', attribution=None, school_only=False, label=None,
-                    klasse_ids=None):
-    """Create a material. klasse_ids: classes that see it, None/[] = all."""
+                    klasse_ids=None, placeholders=None):
+    """Create a material. klasse_ids: classes that see it, None/[] = all.
+    placeholders: template texts a student must replace (artifact gate hint)."""
     with db_session() as conn:
         cursor = conn.execute(
-            "INSERT INTO material (task_id, typ, pfad, beschreibung, attribution, school_only, label, klasse_ids) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO material (task_id, typ, pfad, beschreibung, attribution, school_only, label, klasse_ids, "
+            "placeholders_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (task_id, typ, pfad, beschreibung, attribution, 1 if school_only else 0, label or None,
-             json.dumps(sorted(klasse_ids)) if klasse_ids else None)
+             json.dumps(sorted(klasse_ids)) if klasse_ids else None,
+             json.dumps(placeholders, ensure_ascii=False) if placeholders else None)
         )
         return cursor.lastrowid
 

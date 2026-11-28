@@ -861,6 +861,16 @@ def import_task(task_data, dry_run=False, warnings=None):
     return task_id
 
 
+def _placeholders(value):
+    """The material's `placeholders` list, or None. Anything but a list of
+    non-empty strings is ignored: the hint is advisory, a malformed list must not
+    fail an import (MBI's yaml_to_json validates the field at the source)."""
+    if isinstance(value, list):
+        texts = [v for v in value if isinstance(v, str) and v.strip()]
+        return texts or None
+    return None
+
+
 def _create_materials(task_id, materials_data, subtask_id_by_position):
     """Create materials for a task and set subtask assignments.
 
@@ -890,6 +900,7 @@ def _create_materials(task_id, materials_data, subtask_id_by_position):
             mat.get('school_only', False),
             mat.get('label'),
             _resolve_klassen(mat['klassen'])[0] if mat.get('klassen') else None,
+            _placeholders(mat.get('placeholders')),
         )
         if mat.get('subtask_indices'):
             assigned_ids = [
