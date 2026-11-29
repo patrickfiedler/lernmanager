@@ -46,6 +46,19 @@ app.secret_key = config.SECRET_KEY
 app.config['UPLOAD_FOLDER'] = config.UPLOAD_FOLDER
 app.config['MAX_CONTENT_LENGTH'] = config.MAX_CONTENT_LENGTH
 
+
+@app.url_defaults
+def _static_version(endpoint, values):
+    """style.css?v=<mtime>: nginx lets browsers keep static files a day
+    (deploy/lernmanager.nginx.conf, `expires 1d`), and without a changing URL a
+    deploy's CSS/JS reached students only the next day -- the new feedback box
+    showed unstyled on 2026-11-29. git pull sets a new mtime on changed files."""
+    if endpoint == 'static' and 'filename' in values and 'v' not in values:
+        try:
+            values['v'] = int(os.stat(os.path.join(app.static_folder, values['filename'])).st_mtime)
+        except OSError:
+            pass
+
 # Secure cookie settings
 # SESSION_COOKIE_SECURE: Only enable when FORCE_HTTPS is explicitly set
 # This prevents redirect loops when HTTPS isn't configured yet
