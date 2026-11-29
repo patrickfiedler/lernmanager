@@ -162,11 +162,13 @@ def _validate_artifact_gate(gate, label):
         for entry in cells:
             ok = (isinstance(entry, dict)
                   and artifact_checker.parse_cell_range(entry.get('range'))
-                  and any(isinstance(entry.get(k), int) and entry[k] > 0
-                          for k in ('formulas', 'filled')))
+                  and (any(isinstance(entry.get(k), int) and entry[k] > 0
+                           for k in ('formulas', 'filled'))
+                       or re.fullmatch(r'[A-Za-z]{1,3}', str(entry.get('formulas_rows_of', '')))))
             if not ok:
                 return gate, (f"{label}: artifact_gate.cells braucht Einträge wie "
-                              f'{{range: "Blatt!A1:B2", formulas: 2}} oder filled: n — '
+                              f'{{range: "Blatt!A1:B2", formulas: 2}}, filled: n oder '
+                              f'formulas_rows_of: "A" — '
                               f"{entry!r} wird nicht geprüft")
 
     for field in ('min_added_words', 'min_added_cells'):

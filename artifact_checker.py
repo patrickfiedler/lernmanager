@@ -536,6 +536,8 @@ def _check_spreadsheet(file_bytes: bytes, config: dict, load_template=None) -> d
 _RANGE_RE = re.compile(r"^(?:'?(?P<sheet>(?:[^'!]|'')+)'?!)?\$?(?P<c1>[A-Z]{1,3})\$?(?P<r1>\d+)"
                        r"(?::\$?(?P<c2>[A-Z]{1,3})\$?(?P<r2>\d+))?$", re.IGNORECASE)
 
+_REF_ROW_RE = re.compile(r'^([A-Z]+)(\d+)$')
+
 _MAX_NAMED_CELLS = 6
 
 
@@ -585,7 +587,9 @@ def _named(refs: list) -> str:
 
 def _check_cell_ranges(cells: list, config: dict, load_template,
                        issues: list, matches: list, warnings: list):
-    """formulas: n = at least n formula cells in the range. filled: n = at least
+    """formulas_rows_of: "A" = a formula in every row of the range whose cell in
+    column A is filled, so the check follows the class's number of data rows.
+    formulas: n = at least n formula cells in the range. filled: n = at least
     n cells with own content -- a cell equal to the template's at the same place
     does not count (same rule as min_added_cells).
 
@@ -626,6 +630,22 @@ def _check_cell_ranges(cells: list, config: dict, load_template,
                               f"({len(have)} von {need}): {_named(missing)}")
             else:
                 matches.append(f"{where}: {_plural(len(have), 'Formel', 'Formeln')} ✓")
+
+        key_col = str(rule.get('formulas_rows_of') or '').strip().upper()
+        if key_col:
+            # A formula in every data row, however many rows the class has: a
+            # data row is one whose cell in key_col is filled.
+            rows = [r for r in refs
+                    if here.get(key_col + _REF_ROW_RE.match(r).group(2), {}).get('text', '').strip()]
+            missing = [f'{r} (getippt)' if r in here else r
+                       for r in rows if 'formula' not in here.get(r, {})]
+            if not rows:
+                issues.append(f"In {where}: in Spalte {key_col} stehen noch keine Daten")
+            elif missing:
+                issues.append(f"In {where} fehlen noch Formeln ({len(rows) - len(missing)} von "
+                              f"{len(rows)} Datenzeilen): {_named(missing)}")
+            else:
+                matches.append(f"{where}: Formel in allen {len(rows)} Datenzeilen ✓")
 
         need = rule.get('filled')
         if need:

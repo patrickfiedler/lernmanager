@@ -238,3 +238,35 @@ def test_import_checks_cells_entries():
                 [{'range': 'A!B1', 'filled': 0}], {'range': 'A!B1', 'filled': 1}):
         _, warning = import_task._validate_artifact_gate({'format': ['.xlsx'], 'cells': bad}, 'A1')
         assert warning and 'artifact_gate.cells' in warning
+
+
+def _class_sheet(n_rows, filled_down_to):
+    """n_rows data rows (A = minutes), D holds a formula down to row filled_down_to."""
+    rows = [('A1', 'Minuten', None), ('D1', 'Minuten pro Woche', None)]
+    for r in range(2, n_rows + 2):
+        rows.append((f'A{r}', 20, None))
+        rows.append((f'D{r}', 200, f'A{r}*10' if r <= filled_down_to else None))
+    return make_xlsx(rows)
+
+
+def test_formulas_rows_of_follows_class_size():
+    gate = {'format': ['.xlsx'], 'cells': [{'range': 'Noten!D2:D41', 'formulas_rows_of': 'A'}]}
+    for n in (10, 25):
+        result = artifact_checker.check_gate(_class_sheet(n, n + 1), 'n.xlsx', gate)
+        assert result['passed'] and f'Noten D2:D41: Formel in allen {n} Datenzeilen ✓' in result['matches']
+
+    # 25 rows, formula only copied to D9: the fixed count check would pass this.
+    result = artifact_checker.check_gate(_class_sheet(25, 9), 'n.xlsx', gate)
+    assert result['details'] == ['In Noten D2:D41 fehlen noch Formeln (8 von 25 Datenzeilen): '
+                                 'D10 (getippt), D11 (getippt), D12 (getippt), D13 (getippt), '
+                                 'D14 (getippt), D15 (getippt) …']
+
+    result = artifact_checker.check_gate(make_xlsx([('A1', 'Minuten', None)]), 'n.xlsx', gate)
+    assert result['details'] == ['In Noten D2:D41: in Spalte A stehen noch keine Daten']
+
+
+def test_import_accepts_formulas_rows_of():
+    ok = {'format': ['.xlsx'], 'cells': [{'range': 'A!D2:D41', 'formulas_rows_of': 'A'}]}
+    assert import_task._validate_artifact_gate(ok, 'A1')[1] is None
+    bad = {'format': ['.xlsx'], 'cells': [{'range': 'A!D2:D41', 'formulas_rows_of': 'A1'}]}
+    assert 'artifact_gate.cells' in import_task._validate_artifact_gate(bad, 'A1')[1]
