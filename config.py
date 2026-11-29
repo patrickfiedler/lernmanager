@@ -186,6 +186,10 @@ LLM_ENABLED = bool(LLM_API_KEY)
 GRADING_SERVICE_URL = os.environ.get('GRADING_SERVICE_URL', '')
 GRADING_SERVICE_TOKEN = os.environ.get('GRADING_SERVICE_TOKEN', '')
 GRADING_SERVICE_CALLBACK_SECRET = os.environ.get('GRADING_SERVICE_CALLBACK_SECRET', '')
+# Where the service delivers results. Must be on the M920x's
+# GRADING_SERVICE_CALLBACK_ALLOWLIST; same URL the admin upload page sends.
+GRADING_SERVICE_CALLBACK_URL = os.environ.get(
+    'GRADING_SERVICE_CALLBACK_URL', 'https://lernen.mrfiedler.de/internal/grading/results')
 # Days a settled grading run keeps its media, so a decision can still be undone
 # with the student's work in view (models.maybe_auto_purge_grading_run).
 GRADING_MEDIA_KEEP_DAYS = 14

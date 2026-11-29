@@ -361,6 +361,13 @@
             {% endif %}
 
 
+            <!-- KI-Rückmeldung zur neuesten Abgabe dieses Themas (grading service, m920x).
+                 Own box, not inside a gate card: after a passed inline gate the page moves
+                 on to the next task and that card is gone. Rendered by renderAiFeedback(). -->
+            <div id="ai-feedback" class="ai-feedback-box mt-2" style="display:none;"
+                 data-url="{{ url_for('student_ai_feedback', slug=task|topic_slug) }}"></div>
+            <script type="application/json" id="ai-feedback-data">{{ ai_feedback|tojson }}</script>
+
             <!-- Capstone Gate Checkpoint — shown when on the last subtask or already passed -->
             {% if capstone_gate and (capstone_gate_passed or (active_subtask and active_subtask.id == capstone_gate.id)) %}
             {% set gate_formats = capstone_gate.artifact_gate.get('format', []) %}
@@ -1280,6 +1287,10 @@ function wireGateCard(prefix, feedbackId, keyword) {
                 markGatePassed(submitBtn.closest('.gate-card'));
                 let html = `<p class="gate-success-msg" style="margin-bottom:0.5rem;">✓ Abgabe geprüft!</p>`;
                 html += renderFeedbackSplit(allFeedbackItems(data, filenameItem)) + rateNote;
+                if (data.ai_feedback === 'pending') {
+                    html += `<p class="ai-feedback-note">⏳ Die KI schaut sich deine Abgabe an. Mach weiter, die Hinweise erscheinen auf dieser Seite.</p>`;
+                    startAiFeedbackPoll();
+                }
                 html += `<button class="btn btn-primary mt-1" onclick="location.reload()">Weiter →</button>`;
                 resultDiv.innerHTML = html;
                 resultDiv.style.display = 'block';
@@ -1552,5 +1563,75 @@ wireGateCard('inline-gate', 'inline-gate-feedback', inlineGateKeyword);
         void target.offsetWidth;            // restart the animation on a second click
         target.classList.add('material-flash');
     });
+})();
+
+// --- KI-Rückmeldung zur Abgabe (grading service on the m920x) ---
+// Hints are AI text: always set with textContent, never innerHTML.
+const AI_FEEDBACK_POLL_MS = 15000;
+const AI_FEEDBACK_MAX_POLLS = 40;          // 10 minutes, then the next page load asks again
+let aiFeedbackTimer = null;
+
+function renderAiFeedback(fb) {
+    const box = document.getElementById('ai-feedback');
+    if (!box) return;
+    box.replaceChildren();
+    if (!fb || !fb.status) { box.style.display = 'none'; return; }
+    const head = document.createElement('div');
+    head.className = 'ai-feedback-head';
+    const about = fb.aufgabe ? ` zu „${fb.aufgabe}“` : '';
+    const para = (text) => { const p = document.createElement('p'); p.textContent = text; box.appendChild(p); };
+    if (fb.status === 'done') {
+        head.textContent = `💬 Rückmeldung${about} ✨ KI`;
+        box.appendChild(head);
+        if (!fb.hints.length) {
+            para('✅ Die KI hat nichts gefunden, was noch fehlt.');
+        } else {
+            const ul = document.createElement('ul');
+            fb.hints.forEach(h => {
+                const li = document.createElement('li');
+                li.textContent = h.text;
+                ul.appendChild(li);
+            });
+            box.appendChild(ul);
+            para('Das sind Hinweise, keine Note. Du kannst deine Datei verbessern und neu hochladen.');
+        }
+    } else if (fb.status === 'failed') {
+        head.textContent = `💬 Rückmeldung${about}`;
+        box.appendChild(head);
+        para('Zu dieser Abgabe gibt es diesmal keine KI-Rückmeldung. Deine Abgabe zählt trotzdem.');
+    } else {
+        head.textContent = `⏳ Rückmeldung${about}`;
+        box.appendChild(head);
+        para(fb.offline
+            ? 'Die Rückmeldung kommt später. Deine Abgabe zählt trotzdem, mach einfach weiter.'
+            : 'Die KI schaut sich deine Abgabe an. Mach weiter, die Hinweise erscheinen hier.');
+    }
+    box.style.display = '';
+}
+
+function startAiFeedbackPoll() {
+    const box = document.getElementById('ai-feedback');
+    if (!box || aiFeedbackTimer) return;
+    let polls = 0;
+    aiFeedbackTimer = setInterval(() => {
+        if (++polls > AI_FEEDBACK_MAX_POLLS) { clearInterval(aiFeedbackTimer); aiFeedbackTimer = null; return; }
+        fetch(box.dataset.url, { credentials: 'same-origin' })
+            .then(r => r.ok ? r.json() : null)
+            .then(fb => {
+                if (!fb) return;
+                renderAiFeedback(fb);
+                if (fb.status === 'done' || fb.status === 'failed') {
+                    clearInterval(aiFeedbackTimer); aiFeedbackTimer = null;
+                }
+            })
+            .catch(() => {});
+    }, AI_FEEDBACK_POLL_MS);
+}
+
+(function () {
+    const data = document.getElementById('ai-feedback-data');
+    const fb = data ? JSON.parse(data.textContent) : null;
+    renderAiFeedback(fb);
+    if (fb && (fb.status === 'pending' || fb.status === 'sent')) startAiFeedbackPoll();
 })();
 {% endblock %}

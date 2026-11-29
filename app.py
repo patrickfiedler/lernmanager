@@ -31,6 +31,7 @@ import llm_grading
 import quiz_grading
 import artifact_processor
 import artifact_checker
+import feedback_sender
 from permissions import admin_required, staff_required
 import permissions
 import inline_images
@@ -591,6 +592,16 @@ def internal_grading_results():
     payload = request.get_json(silent=True)
     if not payload or 'job_id' not in payload:
         return jsonify({'error': 'invalid payload'}), 400
+
+    # Feedback for one upload (kind missing = an ordinary grading run). Branched
+    # off first: no grading_run belongs to it, the run import would 404 it.
+    if payload.get('kind') == 'feedback':
+        try:
+            row_id = models.import_feedback_result(payload['job_id'], payload)
+        except ValueError as e:
+            app.logger.warning(f"feedback callback rejected: {e}")
+            return jsonify({'error': str(e)}), 404
+        return jsonify({'status': 'ok', 'feedback_job_id': row_id}), 200
 
     try:
         run_id = models.import_grading_callback(
@@ -1856,6 +1867,17 @@ def admin_klasse_show_completed_topics(klasse_id):
     models.set_klasse_show_completed_topics(klasse_id, show)
     state = 'sichtbar' if show else 'ausgeblendet'
     flash(f'Abgeschlossene Themen jetzt {state}.', 'success')
+    return redirect(url_for('admin_klasse_detail', klasse_id=klasse_id))
+
+
+@app.route('/admin/klasse/<int:klasse_id>/ki-rueckmeldung', methods=['POST'])
+@staff_required
+def admin_klasse_ki_rueckmeldung(klasse_id):
+    """Toggle AI feedback per upload (grading service on the m920x) for this class."""
+    permissions.require_klasse(klasse_id)
+    on = request.form.get('on') == '1'
+    models.set_klasse_ki_rueckmeldung(klasse_id, on)
+    flash(f"KI-Rückmeldung zu Abgaben {'an' if on else 'aus'}.", 'success')
     return redirect(url_for('admin_klasse_detail', klasse_id=klasse_id))
 
 
@@ -6083,6 +6105,9 @@ def student_klasse(slug):
     # keeps its branch for when the service path shows feedback here.
     graded_artifact = None
 
+    ai_feedback = _ai_feedback_view(task['id'], subtasks)
+    feedback_sender.kick()   # retry what the m920x missed; never waits
+
     # Latest uploaded artifact file for this unit, if any -- shown as a download link next to
     # the upload widget. One file per (student, task): units use the "gradual artifact building"
     # pattern, so every checkpoint in the unit shares the same growing document.
@@ -6138,6 +6163,7 @@ def student_klasse(slug):
                            capstone_gate_passed=capstone_gate_passed,
                            capstone_gate_position=capstone_gate_position,
                            capstone_gate_llm_feedback=capstone_gate_llm_feedback,
+                           ai_feedback=ai_feedback,
                            inline_gate=inline_gate,
                            inline_gate_passed=inline_gate_passed,
                            inline_gate_position=inline_gate_position,
@@ -6561,8 +6587,59 @@ def student_artifact_gate_check(slug, position):
                 models.save_artifact_feedback(student_id, subtask['id'], level2['feedback'])
                 result['llm_feedback'] = level2['feedback']
             result['filename_checked'] = level2['filename_checked']
+            if _queue_ai_feedback(student_id, task, klasse, subtask, graded, filename, file_bytes):
+                result['ai_feedback'] = 'pending'
 
     return jsonify(result)
+
+
+def _ai_feedback_view(student_task_id, subtasks):
+    """The newest AI feedback of this topic as the student page shows it, or None.
+    One builder for the page and the status endpoint the page asks every 15 s."""
+    fb = models.latest_feedback_for_topic(student_task_id)
+    if not fb:
+        return None
+    sub = next((s for s in subtasks if s['id'] == fb['subtask_id']), None)
+    first = ((sub or {}).get('beschreibung') or '').strip().split('\n', 1)[0]
+    fb['aufgabe'] = first.lstrip('#').strip() if first.startswith('#') else ''
+    return fb
+
+
+@app.route('/schueler/thema/<slug>/rueckmeldung')
+@student_required
+def student_ai_feedback(slug):
+    """Status of the newest AI feedback of this topic (JSON, asked by the page)."""
+    student_id = session['student_id']
+    task, klasse = _resolve_student_topic(student_id, slug)
+    if not task:
+        return jsonify({'error': 'Thema nicht gefunden'}), 404
+    feedback_sender.kick()
+    subtasks = models.get_student_subtask_progress(task['id'])
+    fb = _ai_feedback_view(task['id'], subtasks)
+    if not fb:
+        return jsonify({'status': None})
+    return jsonify({k: fb[k] for k in ('id', 'status', 'offline', 'hints', 'aufgabe')})
+
+
+def _queue_ai_feedback(student_id, student_task, klasse, subtask, graded, filename, file_bytes):
+    """Queue the upload for AI feedback from the grading service and start sending.
+
+    Only for a class with the switch on, a task with a rubric keyword, and a
+    student with a network login (the service's key). The page does not wait:
+    feedback_sender works in a thread. Returns True if a job was queued."""
+    if not (feedback_sender.enabled() and graded.get('keyword')
+            and models.klasse_has_ki_rueckmeldung(klasse['id'])):
+        return False
+    student = models.get_student(student_id)
+    login = (student or {}).get('netzwerk_id')
+    if not login:
+        return False
+    models.create_feedback_job(
+        student_id, student_task['id'], subtask['id'], subtask['reihenfolge'],
+        graded['keyword'], login, student.get('lernpfad'), filename,
+        feedback_sender.build_archive(login, filename, file_bytes))
+    feedback_sender.kick(now=True)
+    return True
 
 
 @app.route('/artefakt-datei/<int:student_id>/<int:task_id>/download')

@@ -2067,6 +2067,19 @@ body.easy-reading-mode .step-box {
 .gate-issues { margin: 0.25rem 0 0 1.25rem; font-size: 0.875rem; color: #374151; }
 .gate-matches { margin: 0.25rem 0 0.5rem 1.25rem; font-size: 0.875rem; color: #16a34a; }
 
+/* KI-Rückmeldung zur Abgabe: blue like the materials box -- information, not a todo */
+.ai-feedback-box {
+    background: #eff6ff;
+    border: var(--box-border-w) solid #93c5fd;
+    border-radius: var(--box-radius);
+    padding: var(--box-pad);
+}
+.ai-feedback-head { font-weight: 600; font-size: 1rem; margin-bottom: 0.4rem; }
+.ai-feedback-box ul { margin: 0.25rem 0 0.5rem 1.25rem; }
+.ai-feedback-box li { margin-bottom: 0.35rem; }
+.ai-feedback-box p { font-size: 0.875rem; color: #374151; margin: 0.25rem 0; }
+.ai-feedback-note { font-size: 0.875rem; color: #1d4ed8; margin: 0.4rem 0; }
+
 /* Artifact feedback split (Gut so / Hier gibt's noch was zu tun) */
 .feedback-split {
     display: grid;

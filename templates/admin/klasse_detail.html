@@ -211,6 +211,29 @@
 </div>
 
 <div class="card">
+    <div class="card-header">💬 KI-Rückmeldung zu Abgaben</div>
+    <div style="padding: 0.75rem;">
+        <p style="margin-bottom: 0.75rem; font-size: 0.9rem; color: #4b5563;">
+            Nach jeder bestandenen Abgabe-Prüfung geht die Datei an den Bewertungsdienst auf dem eigenen Rechner (m920x, keine
+            Cloud). Die Schüler bekommen bis zu drei Hinweise ohne Punkte, meist nach einer halben bis wenigen Minuten. Nur
+            Aufgaben mit Bewertungsraster, nur Schüler mit Netzwerk-Login. Ist der Rechner aus, gilt die Abgabe trotzdem, die
+            Rückmeldung kommt später.
+        </p>
+        <form method="POST" action="{{ url_for('admin_klasse_ki_rueckmeldung', klasse_id=klasse.id) }}" class="flex gap-1 flex-center">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="on" value="{{ '0' if klasse.ki_rueckmeldung else '1' }}">
+            {% if klasse.ki_rueckmeldung %}
+            <button type="submit" class="btn btn-secondary">Ausschalten</button>
+            <span style="color: #10b981; font-weight: 500;">✅ An</span>
+            {% else %}
+            <button type="submit" class="btn btn-secondary">Einschalten</button>
+            <span style="color: #6b7280;">⬜ Aus</span>
+            {% endif %}
+        </form>
+    </div>
+</div>
+
+<div class="card">
     <div class="card-header">✍️ Freitext im Aufwärmen</div>
     <div style="padding: 0.75rem;">
         <p style="margin-bottom: 0.75rem; font-size: 0.9rem; color: #4b5563;">

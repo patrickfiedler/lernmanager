@@ -183,7 +183,8 @@ def init_db():
                 klassenstufe INTEGER DEFAULT NULL,
                 kurs_code TEXT DEFAULT NULL,
                 show_completed_topics INTEGER NOT NULL DEFAULT 0,
-                warmup_freitext INTEGER NOT NULL DEFAULT 0  -- migrate_091: free text in the warm-up
+                warmup_freitext INTEGER NOT NULL DEFAULT 0,  -- migrate_091: free text in the warm-up
+                ki_rueckmeldung INTEGER NOT NULL DEFAULT 0  -- migrate_093: AI feedback per upload (m920x)
             );
 
             -- Students (Schüler)
@@ -823,6 +824,34 @@ def init_db():
             );
             CREATE INDEX IF NOT EXISTS idx_sammel_zeile_log_klasse
                 ON sammel_zeile_log(klasse_id, sammel_id, student_id);
+
+            -- migrate_093: one upload sent to the grading service in feedback mode
+            CREATE TABLE IF NOT EXISTS artifact_feedback_job (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                student_id INTEGER NOT NULL,
+                student_task_id INTEGER NOT NULL,
+                subtask_id INTEGER NOT NULL,
+                task_pos INTEGER NOT NULL,
+                rubric TEXT NOT NULL,
+                login TEXT NOT NULL,
+                lernpfad TEXT,
+                filename TEXT NOT NULL,
+                archive BLOB,
+                status TEXT NOT NULL DEFAULT 'pending',
+                job_id TEXT,
+                attempts INTEGER NOT NULL DEFAULT 0,
+                next_attempt_at TEXT,
+                error TEXT,
+                hints_json TEXT,
+                model TEXT,
+                created_at TEXT NOT NULL,
+                sent_at TEXT,
+                done_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS idx_feedback_job_status ON artifact_feedback_job(status);
+            CREATE INDEX IF NOT EXISTS idx_feedback_job_topic ON artifact_feedback_job(student_task_id);
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_feedback_job_job_id ON artifact_feedback_job(job_id)
+                WHERE job_id IS NOT NULL;
 
             CREATE TABLE IF NOT EXISTS artifact_gate_attempt (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -1932,6 +1961,7 @@ def _delete_student_rows(conn, student_id):
     conn.execute("DELETE FROM artifact_feedback WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM student_artifact_file WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM artifact_gate_attempt WHERE student_id = ?", (student_id,))
+    conn.execute("DELETE FROM artifact_feedback_job WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM sammel_zeile WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM sammel_zeile_log WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM grading_result WHERE student_id = ?", (student_id,))
@@ -10421,3 +10451,177 @@ def set_sammel_zeile_abgelehnt(zeile_id, klasse_id, abgelehnt, admin_id=None):
         return True
 
 
+
+
+# ============ KI-Rückmeldung je Abgabe (grading service, feedback mode) ============
+#
+# Contract: docs/shared/requests/2026-08-19-mbi-grading-lernmanager-feedback-loop.md
+# § grading-with-llm 2026-11-29. A passed gate creates a row with the zip already
+# built; feedback_sender.py sends it in a background thread and the callback (or a
+# late GET /jobs/<id>/results) fills in the hints. Status:
+#   pending    -> not yet accepted by the service (offline, or not tried yet)
+#   sent       -> accepted, job_id known, waiting for the callback
+#   done       -> hints stored
+#   failed     -> service reported failure, or gave up after FEEDBACK_GIVE_UP_HOURS
+#   superseded -> a newer upload of the same topic came before this one was sent
+
+FEEDBACK_RETRY_SECONDS = 120
+FEEDBACK_POLL_AFTER_MINUTES = 15
+FEEDBACK_GIVE_UP_HOURS = 24
+FEEDBACK_MAX_HINTS = 3
+
+
+def _feedback_time(seconds=0):
+    """Local time shifted by seconds (negative = past), on now_local()'s clock."""
+    return local_cutoff(seconds=-seconds)
+
+
+def set_klasse_ki_rueckmeldung(klasse_id, on: bool):
+    """Send this class's passed uploads to the grading service for AI feedback."""
+    with db_session() as conn:
+        conn.execute("UPDATE klasse SET ki_rueckmeldung = ? WHERE id = ?", (1 if on else 0, klasse_id))
+
+
+def klasse_has_ki_rueckmeldung(klasse_id):
+    with db_session() as conn:
+        row = conn.execute("SELECT ki_rueckmeldung FROM klasse WHERE id = ?", (klasse_id,)).fetchone()
+    return bool(row and row['ki_rueckmeldung'])
+
+
+def create_feedback_job(student_id, student_task_id, subtask_id, task_pos, rubric,
+                        login, lernpfad, filename, archive):
+    """New feedback job for an upload. An older job of the same topic that was never
+    sent is superseded: its file is no longer the student's current one."""
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE artifact_feedback_job SET status = 'superseded', archive = NULL "
+            "WHERE student_task_id = ? AND status = 'pending'", (student_task_id,))
+        cur = conn.execute(
+            "INSERT INTO artifact_feedback_job (student_id, student_task_id, subtask_id, task_pos, "
+            "rubric, login, lernpfad, filename, archive, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (student_id, student_task_id, subtask_id, task_pos, rubric, login, lernpfad or None,
+             filename, archive, _feedback_time()))
+        return cur.lastrowid
+
+
+def due_feedback_jobs():
+    """Pending jobs whose retry time has come, oldest first."""
+    with db_session() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM artifact_feedback_job WHERE status = 'pending' "
+            "AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
+            "ORDER BY id", (_feedback_time(),)).fetchall()]
+
+
+def feedback_jobs_to_poll():
+    """Accepted jobs whose callback is overdue: asked for once more by GET results."""
+    with db_session() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT id, job_id FROM artifact_feedback_job WHERE status = 'sent' "
+            "AND sent_at <= ? AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY id",
+            (_feedback_time(-60 * FEEDBACK_POLL_AFTER_MINUTES), _feedback_time())).fetchall()]
+
+
+def mark_feedback_sent(job_row_id, job_id):
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE artifact_feedback_job SET status = 'sent', job_id = ?, archive = NULL, "
+            "error = NULL, sent_at = ?, attempts = attempts + 1 WHERE id = ?",
+            (job_id, _feedback_time(), job_row_id))
+
+
+def mark_feedback_retry(job_row_id, error):
+    """Try again later. A job that has waited FEEDBACK_GIVE_UP_HOURS fails for good:
+    the hints would come too late to help with this upload."""
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE artifact_feedback_job SET attempts = attempts + 1, error = ?, "
+            "next_attempt_at = ? WHERE id = ?",
+            (error, _feedback_time(FEEDBACK_RETRY_SECONDS), job_row_id))
+        conn.execute(
+            "UPDATE artifact_feedback_job SET status = 'failed', archive = NULL "
+            "WHERE id = ? AND status IN ('pending', 'sent') AND created_at <= ?",
+            (job_row_id, _feedback_time(-3600 * FEEDBACK_GIVE_UP_HOURS)))
+
+
+def mark_feedback_failed(job_row_id, error):
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE artifact_feedback_job SET status = 'failed', error = ?, archive = NULL, "
+            "done_at = ? WHERE id = ?", (error, _feedback_time(), job_row_id))
+
+
+def _clean_hints(hints):
+    """At most FEEDBACK_MAX_HINTS, each {criterion (str|None), text (str)}, order kept."""
+    out = []
+    for h in hints if isinstance(hints, list) else []:
+        if isinstance(h, dict) and isinstance(h.get('text'), str) and h['text'].strip():
+            crit = h.get('criterion')
+            out.append({'criterion': crit if isinstance(crit, str) else None,
+                        'text': h['text'].strip()})
+    return out[:FEEDBACK_MAX_HINTS]
+
+
+def import_feedback_result(job_id, payload):
+    """Store a feedback result (callback or GET results) for the job with this job_id.
+
+    Raises ValueError for an unknown job_id, like import_grading_callback. A second
+    delivery of the same job overwrites the first: callback and late poll can cross.
+    """
+    with db_session() as conn:
+        row = conn.execute("SELECT id, login FROM artifact_feedback_job WHERE job_id = ?",
+                           (job_id,)).fetchone()
+        if not row:
+            raise ValueError(f"unknown feedback job_id {job_id!r}")
+        students = payload.get('students') or []
+        entry = next((s for s in students if isinstance(s, dict)
+                      and s.get('student_id') == row['login']), students[0] if students else {})
+        error = (entry or {}).get('error') or (
+            payload.get('error') if payload.get('status') == 'failed' else None)
+        hints = _clean_hints((entry or {}).get('hints'))
+        if payload.get('status') == 'failed' or (error and not hints):
+            conn.execute(
+                "UPDATE artifact_feedback_job SET status = 'failed', error = ?, model = ?, "
+                "done_at = ? WHERE id = ?",
+                (str(error or 'failed'), payload.get('model'), _feedback_time(), row['id']))
+        else:
+            conn.execute(
+                "UPDATE artifact_feedback_job SET status = 'done', hints_json = ?, error = NULL, "
+                "model = ?, done_at = ? WHERE id = ?",
+                (json.dumps(hints, ensure_ascii=False), payload.get('model'), _feedback_time(),
+                 row['id']))
+        return row['id']
+
+
+def mark_feedback_poll_later(job_row_id):
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE artifact_feedback_job SET next_attempt_at = ? WHERE id = ?",
+            (_feedback_time(FEEDBACK_RETRY_SECONDS), job_row_id))
+        conn.execute(
+            "UPDATE artifact_feedback_job SET status = 'failed', error = 'keine Antwort' "
+            "WHERE id = ? AND status = 'sent' AND created_at <= ?",
+            (job_row_id, _feedback_time(-3600 * FEEDBACK_GIVE_UP_HOURS)))
+
+
+def latest_feedback_for_topic(student_task_id):
+    """The newest feedback job of this topic for the student page, or None.
+
+    Returns {id, status, task_pos, subtask_id, hints, waiting_since} -- the hints
+    of the newest upload only: an older upload's hints describe a file the
+    student has since replaced. 'superseded' never is the newest row."""
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT id, status, task_pos, subtask_id, hints_json, attempts, created_at "
+            "FROM artifact_feedback_job WHERE student_task_id = ? AND status != 'superseded' "
+            "ORDER BY id DESC LIMIT 1", (student_task_id,)).fetchone()
+    if not row:
+        return None
+    return {
+        'id': row['id'], 'status': row['status'], 'task_pos': row['task_pos'],
+        'subtask_id': row['subtask_id'], 'created_at': row['created_at'],
+        # pending after a failed attempt = the m920x is not reachable right now
+        'offline': row['status'] == 'pending' and row['attempts'] > 0,
+        'hints': json.loads(row['hints_json']) if row['hints_json'] else [],
+    }

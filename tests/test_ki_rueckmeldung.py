@@ -1,0 +1,262 @@
+"""AI feedback per upload through the grading service (feedback mode).
+
+Contract: docs/shared/requests/2026-08-19-mbi-grading-lernmanager-feedback-loop.md
+§ grading-with-llm 2026-11-29. The service is faked at urlopen: these tests pin
+what Lernmanager sends, how it retries, and what the student page receives.
+"""
+import io
+import json
+import zipfile
+
+import pytest
+
+import config
+import feedback_sender
+import models
+from tests.test_artifact_extraction import make_docx
+
+GATE = {"format": [".docx"], "required_text": ["Fachraumregeln"]}
+GRADED = {"format": [".docx"], "keyword": "6-3-meine-recherche", "criteria": ["x"]}
+BODY = '<w:p><w:r><w:t>Fachraumregeln</w:t></w:r></w:p>'
+CALLBACK_SECRET = "cb-secret"
+
+
+@pytest.fixture
+def setup(app, tmp_path, monkeypatch):
+    app.config["WTF_CSRF_ENABLED"] = False
+    config.UPLOAD_FOLDER = str(tmp_path / "uploads")
+    monkeypatch.setattr(config, "GRADING_SERVICE_URL", "http://m920x.test")
+    monkeypatch.setattr(config, "GRADING_SERVICE_TOKEN", "tok")
+    monkeypatch.setattr(config, "GRADING_SERVICE_CALLBACK_SECRET", CALLBACK_SECRET)
+    kicks = []
+    monkeypatch.setattr(feedback_sender, "kick", lambda now=False: kicks.append(now))
+
+    student_id = models.create_student("Alex", "Schueler", "kitest", "pw123")
+    klasse_id = models.create_klasse("Testklasse")
+    models.add_student_to_klasse(student_id, klasse_id)
+    task_id = models.create_task("Testthema", "", "", "MBI", "6", "pflicht")
+    models.create_subtask(task_id, "### Einführung", reihenfolge=0)
+    models.create_subtask(task_id, "### Was will ich wissen?\nText", reihenfolge=1,
+                          artifact_gate_json=json.dumps(GATE),
+                          graded_artifact_json=json.dumps(GRADED))
+    models.create_subtask(task_id, "### Weiter", reihenfolge=2)
+    models.assign_task_to_student(student_id, klasse_id, task_id)
+    with models.db_session() as conn:
+        conn.execute("UPDATE student SET netzwerk_id = 'schueler.alex', lernpfad = 'seilbahn' "
+                     "WHERE id = ?", (student_id,))
+    models.set_klasse_ki_rueckmeldung(klasse_id, True)
+    return {'student_id': student_id, 'klasse_id': klasse_id, 'kicks': kicks}
+
+
+def _upload(client, student_id, position=2):
+    with client.session_transaction() as sess:
+        sess["student_id"] = student_id
+    return client.post(
+        f"/schueler/thema/testthema/aufgabe-{position}/abgabe-pruefen",
+        data={"file": (io.BytesIO(make_docx(BODY)), "3-meine-recherche.docx")},
+        content_type="multipart/form-data").get_json()
+
+
+def _jobs():
+    with models.db_session() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM artifact_feedback_job ORDER BY id")]
+
+
+class FakeService:
+    """Stands in for urlopen. responses: list of (status, body) or an exception."""
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def __call__(self, req, timeout=None):
+        self.requests.append(req)
+        r = self.responses.pop(0)
+        if isinstance(r, Exception):
+            raise r
+        status, body = r
+        if status >= 400:
+            raise feedback_sender.urllib.error.HTTPError(
+                req.full_url, status, 'x', {}, io.BytesIO(json.dumps(body).encode()))
+        resp = io.BytesIO(json.dumps(body).encode())
+        resp.status = status
+        return _Ctx(resp)
+
+
+class _Ctx:
+    def __init__(self, resp):
+        self.resp = resp
+
+    def __enter__(self):
+        return self.resp
+
+    def __exit__(self, *a):
+        return False
+
+
+def _fields(req):
+    """Form fields of a multipart body, file excluded."""
+    out = {}
+    for part in req.data.split(b'--' + req.headers['Content-type'].split('boundary=')[1].encode()):
+        if b'name="' not in part or b'filename=' in part:
+            continue
+        head, _, value = part.partition(b'\r\n\r\n')
+        name = head.split(b'name="')[1].split(b'"')[0].decode()
+        out[name] = value.rstrip(b'\r\n').decode()
+    return out
+
+
+def test_passed_gate_queues_a_job_and_starts_sending(setup, client):
+    body = _upload(client, setup['student_id'])
+    assert body['passed'] and body['ai_feedback'] == 'pending'
+    assert setup['kicks'] == [True]
+    [job] = _jobs()
+    assert (job['status'], job['task_pos'], job['rubric'], job['login']) == (
+        'pending', 1, '6-3-meine-recherche', 'schueler.alex')   # reihenfolge, not page position
+    with zipfile.ZipFile(io.BytesIO(job['archive'])) as z:
+        assert z.namelist() == ['schueler.alex/3-meine-recherche.docx']
+
+
+def test_no_job_without_switch_or_login(setup, client):
+    models.set_klasse_ki_rueckmeldung(setup['klasse_id'], False)
+    assert 'ai_feedback' not in _upload(client, setup['student_id'])
+    models.set_klasse_ki_rueckmeldung(setup['klasse_id'], True)
+    with models.db_session() as conn:
+        conn.execute("UPDATE student SET netzwerk_id = NULL")
+    assert 'ai_feedback' not in _upload(client, setup['student_id'])
+    assert _jobs() == []
+
+
+def test_archive_is_the_same_bytes_every_time():
+    a = feedback_sender.build_archive('a.b', 'x.pptx', b'data')
+    assert a == feedback_sender.build_archive('a.b', 'x.pptx', b'data')
+
+
+def test_send_fields_and_no_names(setup, client, monkeypatch):
+    _upload(client, setup['student_id'])
+    fake = FakeService((202, {'job_id': 'J1', 'status': 'queued'}))
+    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', fake)
+    feedback_sender.run_once()
+
+    [req] = fake.requests
+    assert req.full_url == 'http://m920x.test/jobs' and req.get_method() == 'POST'
+    f = _fields(req)
+    assert (f['mode'], f['task'], f['rubric'], f['provider']) == (
+        'feedback', '1', '6-3-meine-recherche', 'llama-server')
+    assert f['idempotency_key'] == f"lm-feedback-{_jobs()[0]['id']}"
+    assert json.loads(f['manifest'])['students'] == [{'login': 'schueler.alex', 'lernpfad': 'seilbahn'}]
+    assert b'Alex' not in req.data.split(b'filename=')[0]     # no real name in the fields
+    [job] = _jobs()
+    assert (job['status'], job['job_id'], job['archive']) == ('sent', 'J1', None)
+
+
+def test_offline_retries_later_and_student_sees_it(setup, client, monkeypatch):
+    _upload(client, setup['student_id'])
+    fake = FakeService(feedback_sender.urllib.error.URLError('down'))
+    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', fake)
+    feedback_sender.run_once()
+    [job] = _jobs()
+    assert job['status'] == 'pending' and job['attempts'] == 1 and job['archive']
+    assert models.due_feedback_jobs() == []                    # not before the retry time
+
+    fb = client.get('/schueler/thema/testthema/rueckmeldung').get_json()
+    assert fb['status'] == 'pending' and fb['offline'] is True
+    assert fb['aufgabe'] == 'Was will ich wissen?'
+
+    with models.db_session() as conn:
+        conn.execute("UPDATE artifact_feedback_job SET next_attempt_at = ?", (models._feedback_time(-1),))
+    fake.responses.append((202, {'job_id': 'J1'}))
+    feedback_sender.run_once()
+    assert _jobs()[0]['status'] == 'sent'
+
+
+def test_refused_request_fails_without_retry(setup, client, monkeypatch):
+    _upload(client, setup['student_id'])
+    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen',
+                        FakeService((400, {'error': 'no feedback mode for task 1'})))
+    feedback_sender.run_once()
+    [job] = _jobs()
+    assert job['status'] == 'failed' and 'no feedback mode' in job['error']
+
+
+def test_gives_up_after_a_day(setup, client, monkeypatch):
+    _upload(client, setup['student_id'])
+    with models.db_session() as conn:
+        conn.execute("UPDATE artifact_feedback_job SET created_at = ?", (models._feedback_time(-25 * 3600),))
+    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen',
+                        FakeService(feedback_sender.urllib.error.URLError('down')))
+    feedback_sender.run_once()
+    assert _jobs()[0]['status'] == 'failed'
+
+
+def test_new_upload_supersedes_an_unsent_one(setup, client):
+    _upload(client, setup['student_id'])
+    _upload(client, setup['student_id'])
+    assert [j['status'] for j in _jobs()] == ['superseded', 'pending']
+    assert _jobs()[0]['archive'] is None
+
+
+def _callback(client, payload, secret=CALLBACK_SECRET):
+    return client.post('/internal/grading/results', json=payload,
+                       headers={'X-Grading-Callback-Secret': secret})
+
+
+def test_feedback_callback_stores_hints_for_the_student(setup, client):
+    _upload(client, setup['student_id'])
+    models.mark_feedback_sent(_jobs()[0]['id'], 'J1')
+    hints = [{'criterion': 'Suchversuch 1', 'text': 'Welche Suchbegriffe?'},
+             {'criterion': None, 'text': 'Vertiefung'},
+             {'criterion': 'a', 'text': 'drei'}, {'criterion': 'b', 'text': 'vier'}]
+    r = _callback(client, {'kind': 'feedback', 'job_id': 'J1', 'status': 'completed',
+                           'model': 'gemma', 'students': [
+                               {'student_id': 'schueler.alex', 'hints': hints, 'error': None}]})
+    assert r.status_code == 200
+
+    fb = client.get('/schueler/thema/testthema/rueckmeldung').get_json()
+    assert fb['status'] == 'done'
+    assert [h['text'] for h in fb['hints']] == ['Welche Suchbegriffe?', 'Vertiefung', 'drei']
+    assert fb['hints'][1]['criterion'] is None
+
+
+def test_failed_callback_and_unknown_job(setup, client):
+    _upload(client, setup['student_id'])
+    models.mark_feedback_sent(_jobs()[0]['id'], 'J1')
+    assert _callback(client, {'kind': 'feedback', 'job_id': 'J1', 'status': 'failed', 'students': [
+        {'student_id': 'schueler.alex', 'hints': [], 'error': 'boom'}]}).status_code == 200
+    assert _jobs()[0]['status'] == 'failed'
+    assert _callback(client, {'kind': 'feedback', 'job_id': 'NOPE'}).status_code == 404
+    assert _callback(client, {'kind': 'feedback', 'job_id': 'J1'}, secret='bad').status_code == 401
+
+
+def test_overdue_callback_is_fetched(setup, client, monkeypatch):
+    _upload(client, setup['student_id'])
+    models.mark_feedback_sent(_jobs()[0]['id'], 'J1')
+    assert models.feedback_jobs_to_poll() == []
+    with models.db_session() as conn:
+        conn.execute("UPDATE artifact_feedback_job SET sent_at = ?", (models._feedback_time(-16 * 60),))
+    fake = FakeService((409, {'error': 'not done'}))
+    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', fake)
+    feedback_sender.run_once()
+    assert _jobs()[0]['status'] == 'sent'                     # still running: ask later
+
+    with models.db_session() as conn:
+        conn.execute("UPDATE artifact_feedback_job SET next_attempt_at = NULL")
+    fake.responses.append((200, {'job_id': 'J1', 'students': [
+        {'student_id': 'schueler.alex', 'hints': [{'criterion': 'x', 'text': 'Hinweis'}]}]}))
+    feedback_sender.run_once()
+    assert fake.requests[-1].full_url == 'http://m920x.test/jobs/J1/results'
+    assert _jobs()[0]['status'] == 'done'
+
+
+def test_topic_page_embeds_feedback_and_kicks(setup, client):
+    _upload(client, setup['student_id'])
+    setup['kicks'].clear()
+    html = client.get('/schueler/thema/testthema').get_data(as_text=True)
+    assert 'id="ai-feedback"' in html and '"status": "pending"' in html
+    assert setup['kicks'] == [False]
+
+
+def test_admin_switch(setup, as_admin):
+    r = as_admin.post(f"/admin/klasse/{setup['klasse_id']}/ki-rueckmeldung", data={'on': '0'})
+    assert r.status_code == 302
+    assert not models.klasse_has_ki_rueckmeldung(setup['klasse_id'])
