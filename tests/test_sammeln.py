@@ -343,3 +343,29 @@ def test_migration_080_backfills_the_thema(db):
 
     assert models.get_sammel_texte(k, T, 'schulweg') == ['Z9;1']
     assert models.get_sammel_zeilen_for_klasse(k)[0]['zeilen'][0]['verlauf'][0]['aktion'] == 'gespeichert'
+
+
+def test_dezimalkomma_only_plain_decimal_fields():
+    import app as app_module
+    f = app_module._dezimalkomma
+    assert f('40;3.2;Auto') == '40;3,2;Auto'
+    assert f('12.5;0.8;Bus') == '12,5;0,8;Bus'
+    assert f('10.5 min;3.2km;Fuß') == '10.5 min;3.2km;Fuß'   # units stay as cleaning material
+    assert f('1.2.3;.5;5.;3,2') == '1.2.3;.5;5.;3,2'
+    assert f(' 3.2 ;x') == ' 3.2 ;x'                          # stored exactly as typed: no trimming
+
+
+def test_dezimalkomma_switch_applies_to_output_not_header():
+    import app as app_module
+    cfg = {'id': 'schulweg', 'kopfzeile': 'Min;km', 'dezimalkomma': True}
+    assert app_module._sammel_ausgabe(cfg, ['40;3.2']) == ['Min;km', '40;3,2']
+    del cfg['dezimalkomma']
+    assert app_module._sammel_ausgabe(cfg, ['40;3.2']) == ['Min;km', '40;3.2']
+
+
+def test_dezimalkomma_must_be_bool():
+    data = _data()
+    data['task']['subtasks'][1]['sammeln_download']['dezimalkomma'] = 'ja'
+    assert 'dezimalkomma muss true oder false sein' in _errors(data)
+    data['task']['subtasks'][1]['sammeln_download']['dezimalkomma'] = True
+    import_task.validate_task_structure(data)

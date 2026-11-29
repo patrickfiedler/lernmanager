@@ -6935,8 +6935,21 @@ def _sammeln_context(student_id, klasse_id, subtask):
 
 
 def _sammel_ausgabe(cfg, texte):
-    """Lines as handed out (file and text box alike): optional header, then the class's lines."""
+    """Lines as handed out (file and text box alike): optional header, then the class's lines.
+
+    dezimalkomma (MBI request 2026-11-29): German Excel turns "3.2" into a date
+    on "Text in Spalten". Converted on the way out, so lines already stored get
+    it too and the teacher's class page still shows what was typed."""
+    if cfg.get('dezimalkomma'):
+        texte = [_dezimalkomma(t) for t in texte]
     return ([cfg['kopfzeile']] if cfg.get('kopfzeile') else []) + texte
+
+
+def _dezimalkomma(zeile):
+    """'40;3.2;Auto' -> '40;3,2;Auto'. Only a field (between ';') that is digits,
+    one point, digits changes -- '10.5 min' or '1.2.3' stay as typed."""
+    return ';'.join(f.replace('.', ',') if re.fullmatch(r'\d+\.\d+', f) else f
+                    for f in zeile.split(';'))
 
 
 @app.route('/schueler/thema/<slug>/aufgabe/<int:position>/zeile', methods=['POST'])
