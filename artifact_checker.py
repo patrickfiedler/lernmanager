@@ -412,13 +412,13 @@ def _check_document(file_bytes: bytes, ext: str, config: dict, load_template=Non
         # min_added_words, not here.
         word_count = len(artifact_processor.render_text(blocks).split())
         if word_count < min_words:
-            # min_words is a warning by default -- a short but finished artifact
-            # should not be blocked. min_words_required is for the from-scratch
-            # ones, where too little text really does mean unfinished.
+            # Without min_words_required a short text says nothing: a short but
+            # finished artifact must not be blocked. The soft warning „wenig Text
+            # vorhanden" was dropped 2026-11-29 (Patrick): students could not act on
+            # it and asked the teacher what it meant. min_words_required is for the
+            # from-scratch ones, where too little text really does mean unfinished.
             if config.get('min_words_required'):
                 issues.append(f"Zu wenig Text ({word_count} Wörter, erwartet: {min_words})")
-            else:
-                warnings.append("wenig Text vorhanden")
         else:
             matches.append("Wortanzahl erreicht")
 

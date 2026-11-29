@@ -153,13 +153,13 @@ def test_content_in_the_expected_region_warns_about_nothing():
     assert res['warnings'] == []
 
 
-# --- min_words_required promotes the warning to a failure ---
+# --- min_words counts only with min_words_required ---
 
-def test_min_words_stays_a_warning_by_default():
+def test_min_words_alone_says_nothing():
     res = check_doc({'min_words': 500})
 
     assert res['passed'] is True
-    assert res['warnings'] == ["wenig Text vorhanden"]
+    assert res['warnings'] == []        # soft warning dropped 2026-11-29: students could not act on it
 
 
 def test_min_words_required_turns_it_into_a_failure():
