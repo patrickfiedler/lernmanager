@@ -318,3 +318,30 @@ def test_reason_shown_in_preview_only(setup, app, as_admin):
 
     student_view = _upload(app.test_client(), setup['student_id'])  # a real student, own session
     assert 'ai_feedback_skipped' not in student_view and 'ai_feedback' not in student_view
+
+
+@pytest.mark.parametrize("error", [
+    "unit 'kl6_3_recherche' has no feedback for task 2 (has: [1])",
+    "unit 'seilbahn_kl6_3_recherche' is not in this rubric's feedback_tasks (has: ['kl6_3_recherche'])",
+    "this rubric has no feedback_tasks, so it has no per-task feedback",
+])
+def test_task_not_covered_by_rubric_shows_no_box(setup, client, monkeypatch, error):
+    """The rubric does not cover this task yet: no box, not "keine Rückmeldung"."""
+    _upload(client, setup['student_id'])
+    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', FakeService((400, {'error': error})))
+    feedback_sender.run_once()
+    assert _jobs()[0]['status'] == 'not_covered'
+    assert client.get('/schueler/thema/testthema/rueckmeldung').get_json() == {'status': None}
+
+
+def test_not_covered_hides_older_hints_too(setup, client, monkeypatch):
+    """An older upload's hints describe a file the student has replaced."""
+    _upload(client, setup['student_id'])
+    models.mark_feedback_sent(_jobs()[0]['id'], 'J1')
+    models.import_feedback_result('J1', {'students': [{'student_id': 'schueler.alex',
+                                                       'hints': [{'criterion': 'x', 'text': 'alt'}]}]})
+    _upload(client, setup['student_id'])
+    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', FakeService(
+        (400, {'error': "unit 'seilbahn_kl6_3_recherche' has no feedback for task 1 (has: [])"})))
+    feedback_sender.run_once()
+    assert client.get('/schueler/thema/testthema/rueckmeldung').get_json() == {'status': None}

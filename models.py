@@ -10464,6 +10464,7 @@ def set_sammel_zeile_abgelehnt(zeile_id, klasse_id, abgelehnt, admin_id=None):
 #   done       -> hints stored
 #   failed     -> service reported failure, or gave up after FEEDBACK_GIVE_UP_HOURS
 #   superseded -> a newer upload of the same topic came before this one was sent
+#   not_covered -> the rubric has no per-task feedback for this task: no box at all
 
 FEEDBACK_RETRY_SECONDS = 120
 FEEDBACK_POLL_AFTER_MINUTES = 15
@@ -10558,11 +10559,11 @@ def mark_feedback_retry(job_row_id, error):
             (job_row_id, _feedback_time(-3600 * FEEDBACK_GIVE_UP_HOURS)))
 
 
-def mark_feedback_failed(job_row_id, error):
+def mark_feedback_failed(job_row_id, error, status='failed'):
     with db_session() as conn:
         conn.execute(
-            "UPDATE artifact_feedback_job SET status = 'failed', error = ?, archive = NULL, "
-            "done_at = ? WHERE id = ?", (error, _feedback_time(), job_row_id))
+            "UPDATE artifact_feedback_job SET status = ?, error = ?, archive = NULL, "
+            "done_at = ? WHERE id = ?", (status, error, _feedback_time(), job_row_id))
 
 
 def _clean_hints(hints):
@@ -10629,7 +10630,9 @@ def latest_feedback_for_topic(student_task_id):
             "SELECT id, status, task_pos, subtask_id, hints_json, attempts, created_at "
             "FROM artifact_feedback_job WHERE student_task_id = ? AND status != 'superseded' "
             "ORDER BY id DESC LIMIT 1", (student_task_id,)).fetchone()
-    if not row:
+    # not_covered hides the box: showing an older upload's hints instead would
+    # describe a file the student has since replaced.
+    if not row or row['status'] == 'not_covered':
         return None
     return {
         'id': row['id'], 'status': row['status'], 'task_pos': row['task_pos'],

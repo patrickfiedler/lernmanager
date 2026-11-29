@@ -1625,7 +1625,7 @@ function startAiFeedbackPoll() {
             .then(fb => {
                 if (!fb) return;
                 renderAiFeedback(fb);
-                if (fb.status === 'done' || fb.status === 'failed') {
+                if (!fb.status || fb.status === 'done' || fb.status === 'failed') {   // null = not covered
                     clearInterval(aiFeedbackTimer); aiFeedbackTimer = null;
                 }
             })

@@ -22,6 +22,11 @@ import models
 
 CONNECT_TIMEOUT = 10        # seconds, inside the thread only
 _MIN_KICK_INTERVAL = 30     # page loads come often; the rows carry the real retry time
+# The service's 400 texts when the rubric has no per-task feedback for this upload
+# (grading-with-llm src/grading/feedback_tasks.py, criteria_for_task). Not an error:
+# the rubric just does not cover this task yet, so the student sees no box at all.
+NOT_COVERED = ("has no feedback_tasks", "is not in this rubric's feedback_tasks",
+               "has no feedback for task")
 _lock = threading.Lock()
 _last_kick = 0.0
 
@@ -125,9 +130,11 @@ def _send(job):
         _, data = _request('POST', '/jobs', body, ctype)
     except urllib.error.HTTPError as e:
         detail = _error_text(e)
-        if 400 <= e.code < 500 and e.code not in (408, 429):
-            # The service read the request and refused it (unknown rubric, no
-            # feedback mode for this task): sending it again changes nothing.
+        if e.code == 400 and any(p in detail for p in NOT_COVERED):
+            models.mark_feedback_failed(job['id'], detail, status='not_covered')
+        elif 400 <= e.code < 500 and e.code not in (408, 429):
+            # The service read the request and refused it (unknown rubric, broken
+            # rubric): sending it again changes nothing.
             models.mark_feedback_failed(job['id'], f'HTTP {e.code}: {detail}')
         else:
             models.mark_feedback_retry(job['id'], f'HTTP {e.code}: {detail}')
