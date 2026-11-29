@@ -190,3 +190,51 @@ def test_gate_accepts_combo_chart_for_its_second_type():
 def test_title_runs_of_one_paragraph_join_without_space():
     b = _chart_block('<c:lineChart/>', title_runs=("Manaus 3°6'", ' S'))
     assert b['text'] == "Manaus 3°6' S"
+
+
+# --- cells: fixed ranges (MBI request 2026-11-29) ---
+
+def test_parse_cell_range():
+    assert artifact_checker.parse_cell_range("Auswertung!H13:H15") == (
+        'Auswertung', 'H13:H15', ['H13', 'H14', 'H15'])
+    assert artifact_checker.parse_cell_range("'Mein Blatt'!$A$1:B2")[2] == ['A1', 'B1', 'A2', 'B2']
+    assert artifact_checker.parse_cell_range("Diagramm!B1") == ('Diagramm', 'B1', ['B1'])
+    assert artifact_checker.parse_cell_range("C3")[0] is None
+    assert artifact_checker.parse_cell_range("Noten!B2:") is None
+
+
+def test_cells_formulas_names_typed_and_empty_cells():
+    gate = {'format': ['.xlsx'], 'cells': [{'range': 'Noten!B2:B5', 'formulas': 3}]}
+    result = artifact_checker.check_gate(FILLED, 'n.xlsx', gate)
+    assert not result['passed']
+    assert result['details'] == [
+        'In Noten B2:B5 fehlen noch Formeln (1 von 3): B2 (getippt), B3 (getippt), B5']
+
+    gate['cells'][0] = {'range': 'noten!B4:C4', 'formulas': 2}   # sheet name ignores case
+    result = artifact_checker.check_gate(FILLED, 'n.xlsx', gate)
+    assert result['passed'] and 'noten B4:C4: 2 Formeln ✓' in result['matches']
+
+
+def test_cells_filled_does_not_count_template_cells():
+    gate = {'format': ['.xlsx'], 'template_material': 'v.xlsx',
+            'cells': [{'range': 'Noten!A1:B2', 'filled': 3}]}
+    load = lambda name: TEMPLATE
+    result = artifact_checker.check_gate(FILLED, 'n.xlsx', gate, load)
+    # A1, B1 are the template's; only A2, B2 are the student's.
+    assert result['details'] == ['In Noten A1:B2 fehlt noch etwas (2 von 3 ausgefüllt): A1, B1']
+
+    gate['cells'][0]['filled'] = 2
+    assert artifact_checker.check_gate(FILLED, 'n.xlsx', gate, load)['passed']
+    # Without the template every filled cell counts, with a warning.
+    gate['cells'][0]['filled'] = 4
+    result = artifact_checker.check_gate(FILLED, 'n.xlsx', gate, lambda name: None)
+    assert result['passed'] and 'Vorlage zum Vergleich nicht gefunden' in result['warnings']
+
+
+def test_import_checks_cells_entries():
+    ok = {'format': ['.xlsx'], 'cells': [{'range': 'A!B1:B3', 'formulas': 2}]}
+    assert import_task._validate_artifact_gate(ok, 'A1')[1] is None
+    for bad in ([{'range': 'A!B1:B3'}], [{'range': 'kein Bereich', 'filled': 1}],
+                [{'range': 'A!B1', 'filled': 0}], {'range': 'A!B1', 'filled': 1}):
+        _, warning = import_task._validate_artifact_gate({'format': ['.xlsx'], 'cells': bad}, 'A1')
+        assert warning and 'artifact_gate.cells' in warning

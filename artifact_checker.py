@@ -473,6 +473,8 @@ def _check_spreadsheet(file_bytes: bytes, config: dict, load_template=None) -> d
         säule, balken, linie, kreis, punkt, fläche, netz, blase
       required_text / forbidden_text — see _check_text_rules; kind: cell
         scopes to cell contents, kind: chart to chart titles
+      cells (list) — {range, formulas|filled} checks on a fixed range,
+        see _check_cell_ranges
     """
     import artifact_processor
     try:
@@ -516,8 +518,126 @@ def _check_spreadsheet(file_bytes: bytes, config: dict, load_template=None) -> d
             at_least(added, 'min_added_cells', 'Zu wenig eigene Einträge',
                      _plural(added, 'eigene Zelle', 'eigene Zellen'))
 
+    _check_cell_ranges(cells, config, load_template, issues, matches, warnings)
     _check_text_rules(blocks, config, issues, matches, warnings)
     return _result(issues, matches, warnings)
+
+
+# --- cells: checks on a fixed range (MBI request 2026-11-29, Kl.7 Unit 3) ---
+#
+#   cells:
+#     - {range: "Auswertung!H13:H17", formulas: 5}
+#     - {range: "Begründung!B2:B4", filled: 3}
+#
+# The counting fields (min_formulas, min_added_cells) grow with class size, so
+# they only stop near-empty files. A range says *where*, and the message names
+# the cells. Same notation as grading-with-llm (`Blatt!A1:B2`, quotes allowed).
+
+_RANGE_RE = re.compile(r"^(?:'?(?P<sheet>(?:[^'!]|'')+)'?!)?\$?(?P<c1>[A-Z]{1,3})\$?(?P<r1>\d+)"
+                       r"(?::\$?(?P<c2>[A-Z]{1,3})\$?(?P<r2>\d+))?$", re.IGNORECASE)
+
+_MAX_NAMED_CELLS = 6
+
+
+def _col_num(letters: str) -> int:
+    n = 0
+    for ch in letters.upper():
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def _col_letters(n: int) -> str:
+    s = ''
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def parse_cell_range(ref):
+    """'Auswertung!H13:H17' -> ('Auswertung', 'H13:H17', ['H13', ..., 'H17']), or None.
+
+    No sheet name means the first sheet (sheet None). Cells come row by row.
+    """
+    m = _RANGE_RE.match(str(ref).strip()) if ref else None
+    if not m:
+        return None
+    sheet = m.group('sheet').replace("''", "'") if m.group('sheet') else None
+    c1, r1 = _col_num(m.group('c1')), int(m.group('r1'))
+    c2 = _col_num(m.group('c2')) if m.group('c2') else c1
+    r2 = int(m.group('r2')) if m.group('r2') else r1
+    c1, c2, r1, r2 = min(c1, c2), max(c1, c2), min(r1, r2), max(r1, r2)
+    refs = [f'{_col_letters(c)}{r}' for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)]
+    label = refs[0] if len(refs) == 1 else f'{refs[0]}:{refs[-1]}'
+    return sheet, label, refs
+
+
+def _on_sheet(block: dict, sheet) -> bool:
+    if sheet is None:
+        return block.get('index') == 1
+    return block.get('sheet', '').strip().lower() == sheet.strip().lower()
+
+
+def _named(refs: list) -> str:
+    shown = ', '.join(refs[:_MAX_NAMED_CELLS])
+    return shown + (' …' if len(refs) > _MAX_NAMED_CELLS else '')
+
+
+def _check_cell_ranges(cells: list, config: dict, load_template,
+                       issues: list, matches: list, warnings: list):
+    """formulas: n = at least n formula cells in the range. filled: n = at least
+    n cells with own content -- a cell equal to the template's at the same place
+    does not count (same rule as min_added_cells).
+
+    Without template_material, filled counts every filled cell. A template that
+    is configured but cannot be loaded warns and does the same: a teacher's file
+    rename must never fail a student's gate.
+    """
+    rules = config.get('cells') or []
+    if not isinstance(rules, list) or not rules:
+        return
+
+    template = None
+    if config.get('template_material') and any(
+            isinstance(r, dict) and r.get('filled') for r in rules):
+        template_blocks = _template_blocks(config, load_template, warnings)
+        if template_blocks is not None:
+            template = [b for b in template_blocks if b['kind'] == 'cell']
+
+    def content(b):
+        return (_normalized(b['text']), b.get('formula'))
+
+    for rule in rules:
+        parsed = parse_cell_range(rule.get('range')) if isinstance(rule, dict) else None
+        if not parsed:
+            warnings.append(f"Bereich {rule!r} kann nicht geprüft werden")
+            continue
+        sheet, label, refs = parsed
+        where = f'{sheet} {label}' if sheet else label
+        here = {b['ref']: b for b in cells if _on_sheet(b, sheet)}
+
+        need = rule.get('formulas')
+        if need:
+            have = [r for r in refs if r in here and 'formula' in here[r]]
+            if len(have) < need:
+                missing = [f'{r} (getippt)' if r in here else r
+                           for r in refs if r not in have]
+                issues.append(f"In {where} fehlen noch Formeln "
+                              f"({len(have)} von {need}): {_named(missing)}")
+            else:
+                matches.append(f"{where}: {_plural(len(have), 'Formel', 'Formeln')} ✓")
+
+        need = rule.get('filled')
+        if need:
+            base = {} if template is None else {
+                b['ref']: content(b) for b in template if _on_sheet(b, sheet)}
+            have = [r for r in refs if r in here and base.get(r) != content(here[r])]
+            if len(have) < need:
+                missing = [r for r in refs if r not in have]
+                issues.append(f"In {where} fehlt noch etwas "
+                              f"({len(have)} von {need} ausgefüllt): {_named(missing)}")
+            else:
+                matches.append(f"{where} ausgefüllt ✓")
 
 
 def _check_scratch(file_bytes: bytes, config: dict) -> dict:

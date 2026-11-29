@@ -155,6 +155,20 @@ def _validate_artifact_gate(gate, label):
                 return gate, (f"{label}: artifact_gate.{field} braucht Zeichenketten oder "
                               f'Objekte mit „text“ — ein Eintrag wird nicht geprüft')
 
+    cells = gate.get('cells')
+    if cells is not None:
+        if not isinstance(cells, list):
+            return gate, f"{label}: artifact_gate.cells muss eine Liste sein — wird nicht geprüft"
+        for entry in cells:
+            ok = (isinstance(entry, dict)
+                  and artifact_checker.parse_cell_range(entry.get('range'))
+                  and any(isinstance(entry.get(k), int) and entry[k] > 0
+                          for k in ('formulas', 'filled')))
+            if not ok:
+                return gate, (f"{label}: artifact_gate.cells braucht Einträge wie "
+                              f'{{range: "Blatt!A1:B2", formulas: 2}} oder filled: n — '
+                              f"{entry!r} wird nicht geprüft")
+
     for field in ('min_added_words', 'min_added_cells'):
         if gate.get(field) and not gate.get('template_material'):
             return gate, (f"{label}: artifact_gate.{field} braucht template_material "
