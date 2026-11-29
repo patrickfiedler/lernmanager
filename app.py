@@ -1877,7 +1877,7 @@ def admin_klasse_ki_rueckmeldung(klasse_id):
     permissions.require_klasse(klasse_id)
     on = request.form.get('on') == '1'
     models.set_klasse_ki_rueckmeldung(klasse_id, on)
-    flash(f"KI-Rückmeldung zu Abgaben {'an' if on else 'aus'}.", 'success')
+    flash(f"Rückmeldung zu Abgaben {'an' if on else 'aus'}.", 'success')
     return redirect(url_for('admin_klasse_detail', klasse_id=klasse_id))
 
 
@@ -6587,8 +6587,13 @@ def student_artifact_gate_check(slug, position):
                 models.save_artifact_feedback(student_id, subtask['id'], level2['feedback'])
                 result['llm_feedback'] = level2['feedback']
             result['filename_checked'] = level2['filename_checked']
-            if _queue_ai_feedback(student_id, task, klasse, subtask, graded, filename, file_bytes):
+            skipped = _queue_ai_feedback(student_id, task, klasse, subtask, graded, filename, file_bytes)
+            if skipped is None:
                 result['ai_feedback'] = 'pending'
+            elif _in_student_preview():
+                # Staff only: why nothing was sent. Students see nothing (request
+                # 2026-11-29-grading-with-llm-ki-rueckmeldung-auch-fuer-vorschau-...).
+                result['ai_feedback_skipped'] = skipped
 
     return jsonify(result)
 
@@ -6621,26 +6626,43 @@ def student_ai_feedback(slug):
     return jsonify({k: fb[k] for k in ('id', 'status', 'offline', 'hints', 'aufgabe')})
 
 
+def _feedback_login(student):
+    """The key the grading service files the upload under: the network login, or for
+    a staff sandbox account a stand-in that is only sent, never stored as netzwerk_id.
+    Real students without a network login get None and are not sent."""
+    if student.get('netzwerk_id'):
+        return student['netzwerk_id']
+    if student.get('preview_of_admin'):
+        return f"vorschau-{student['id']}"
+    return None
+
+
 def _queue_ai_feedback(student_id, student_task, klasse, subtask, graded, filename, file_bytes):
-    """Queue the upload for AI feedback from the grading service and start sending.
+    """Queue the upload for feedback from the grading service and start sending.
 
     Only for a class with the switch on, a task with a rubric keyword in a topic
-    with a unit_slug, and a student with a network login (the service's key). The page does not wait:
-    feedback_sender works in a thread. Returns True if a job was queued."""
-    if not (feedback_sender.enabled() and graded.get('keyword')
-            and models.klasse_has_ki_rueckmeldung(klasse['id'])
-            and models.subtask_unit_slug(subtask['id'])):   # the service needs `unit`
-        return False
-    student = models.get_student(student_id)
-    login = (student or {}).get('netzwerk_id')
+    with a unit_slug, and a student with a key for the service. A staff sandbox
+    account skips the class switch: it sits in its own class and holds no student
+    data, which is what the switch protects. The page does not wait:
+    feedback_sender works in a thread. Returns None if queued, else the reason."""
+    student = models.get_student(student_id) or {}
+    if not feedback_sender.enabled():
+        return 'Bewertungsdienst nicht eingerichtet'
+    if not graded.get('keyword'):
+        return 'Aufgabe ohne Bewertungsraster'
+    if not models.subtask_unit_slug(subtask['id']):   # the service needs `unit`
+        return 'Thema ohne unit_slug'
+    if not student.get('preview_of_admin') and not models.klasse_has_ki_rueckmeldung(klasse['id']):
+        return 'Schalter für diese Klasse aus'
+    login = _feedback_login(student)
     if not login:
-        return False
+        return 'kein Netzwerk-Login'
     models.create_feedback_job(
         student_id, student_task['id'], subtask['id'], subtask['reihenfolge'],
         graded['keyword'], login, student.get('lernpfad'), filename,
         feedback_sender.build_archive(login, filename, file_bytes))
     feedback_sender.kick(now=True)
-    return True
+    return None
 
 
 @app.route('/artefakt-datei/<int:student_id>/<int:task_id>/download')

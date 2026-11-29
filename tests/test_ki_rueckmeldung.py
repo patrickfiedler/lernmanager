@@ -278,3 +278,43 @@ def test_empty_hints_without_error_mean_all_met(setup, client):
         {'student_id': 'schueler.alex', 'hints': [], 'error': None}]})
     fb = client.get('/schueler/thema/testthema/rueckmeldung').get_json()
     assert fb['status'] == 'done' and fb['hints'] == []
+
+
+def _sandbox_with_topic(client, task_id):
+    """Staff enters preview with own sandbox, which gets the test topic."""
+    client.post('/admin/vorschau-schueler')
+    with client.session_transaction() as sess:
+        sandbox = sess['student_id']
+    [klasse] = models.get_student_klassen(sandbox)
+    models.assign_task_to_student(sandbox, klasse['id'], task_id)
+    return sandbox
+
+
+def test_sandbox_is_sent_under_a_stand_in_key(setup, as_admin):
+    """Request 2026-11-29-grading-with-llm-ki-rueckmeldung-auch-fuer-vorschau-...:
+    the sandbox has no network login and sits in its own class with the switch off."""
+    sandbox = _sandbox_with_topic(as_admin, setup['task_id'])
+    body = as_admin.post(
+        "/schueler/thema/testthema/aufgabe-2/abgabe-pruefen",
+        data={"file": (io.BytesIO(make_docx(BODY)), "3-meine-recherche.docx")},
+        content_type="multipart/form-data").get_json()
+    assert body['ai_feedback'] == 'pending'
+    job = _jobs()[-1]
+    assert job['login'] == f'vorschau-{sandbox}' and job['student_id'] == sandbox
+    with zipfile.ZipFile(io.BytesIO(job['archive'])) as z:
+        assert z.namelist() == [f'vorschau-{sandbox}/3-meine-recherche.docx']
+    assert models.get_student(sandbox)['netzwerk_id'] is None      # sent, never stored
+
+
+def test_reason_shown_in_preview_only(setup, app, as_admin):
+    with models.db_session() as conn:
+        conn.execute("UPDATE task SET unit_slug = NULL WHERE id = ?", (setup['task_id'],))
+    _sandbox_with_topic(as_admin, setup['task_id'])
+    body = as_admin.post(
+        "/schueler/thema/testthema/aufgabe-2/abgabe-pruefen",
+        data={"file": (io.BytesIO(make_docx(BODY)), "x.docx")},
+        content_type="multipart/form-data").get_json()
+    assert body['ai_feedback_skipped'] == 'Thema ohne unit_slug'
+
+    student_view = _upload(app.test_client(), setup['student_id'])  # a real student, own session
+    assert 'ai_feedback_skipped' not in student_view and 'ai_feedback' not in student_view

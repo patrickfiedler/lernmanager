@@ -1288,8 +1288,11 @@ function wireGateCard(prefix, feedbackId, keyword) {
                 let html = `<p class="gate-success-msg" style="margin-bottom:0.5rem;">✓ Abgabe geprüft!</p>`;
                 html += renderFeedbackSplit(allFeedbackItems(data, filenameItem)) + rateNote;
                 if (data.ai_feedback === 'pending') {
-                    html += `<p class="ai-feedback-note">⏳ Die KI schaut sich deine Abgabe an. Mach weiter, die Hinweise erscheinen auf dieser Seite.</p>`;
+                    html += `<p class="ai-feedback-note">⏳ Deine Abgabe wird geprüft. Mach weiter, die Hinweise erscheinen auf dieser Seite.</p>`;
                     startAiFeedbackPoll();
+                } else if (data.ai_feedback_skipped) {
+                    // only ever set in staff preview (app.py)
+                    html += `<p class="ai-feedback-note" style="color:#6b7280;">👁 Nur in der Vorschau: Rückmeldung nicht gesendet: ${escapeHtml(data.ai_feedback_skipped)}</p>`;
                 }
                 html += `<button class="btn btn-primary mt-1" onclick="location.reload()">Weiter →</button>`;
                 resultDiv.innerHTML = html;
@@ -1565,8 +1568,9 @@ wireGateCard('inline-gate', 'inline-gate-feedback', inlineGateKeyword);
     });
 })();
 
-// --- KI-Rückmeldung zur Abgabe (grading service on the m920x) ---
+// --- Rückmeldung zur Abgabe (grading service on the m920x) ---
 // Hints are AI text: always set with textContent, never innerHTML.
+// Student wording is neutral on purpose, no "KI" (Patrick 2026-11-29, "for now").
 const AI_FEEDBACK_POLL_MS = 15000;
 const AI_FEEDBACK_MAX_POLLS = 40;          // 10 minutes, then the next page load asks again
 let aiFeedbackTimer = null;
@@ -1581,7 +1585,7 @@ function renderAiFeedback(fb) {
     const about = fb.aufgabe ? ` zu „${fb.aufgabe}“` : '';
     const para = (text) => { const p = document.createElement('p'); p.textContent = text; box.appendChild(p); };
     if (fb.status === 'done') {
-        head.textContent = `💬 Rückmeldung${about} ✨ KI`;
+        head.textContent = `💬 Rückmeldung${about}`;
         box.appendChild(head);
         if (!fb.hints.length) {
             // hints [] without an error = every criterion of this task is met (contract)
@@ -1599,13 +1603,13 @@ function renderAiFeedback(fb) {
     } else if (fb.status === 'failed') {
         head.textContent = `💬 Rückmeldung${about}`;
         box.appendChild(head);
-        para('Zu dieser Abgabe gibt es diesmal keine KI-Rückmeldung. Deine Abgabe zählt trotzdem.');
+        para('Zu dieser Abgabe gibt es diesmal keine Rückmeldung. Deine Abgabe zählt trotzdem.');
     } else {
         head.textContent = `⏳ Rückmeldung${about}`;
         box.appendChild(head);
         para(fb.offline
             ? 'Die Rückmeldung kommt später. Deine Abgabe zählt trotzdem, mach einfach weiter.'
-            : 'Die KI schaut sich deine Abgabe an. Mach weiter, die Hinweise erscheinen hier.');
+            : 'Deine Abgabe wird geprüft. Mach weiter, die Hinweise erscheinen hier.');
     }
     box.style.display = '';
 }
