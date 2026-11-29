@@ -6,6 +6,7 @@ what Lernmanager sends, how it retries, and what the student page receives.
 """
 import io
 import json
+import re
 import zipfile
 
 import pytest
@@ -160,7 +161,7 @@ def test_offline_retries_later_and_student_sees_it(setup, client, monkeypatch):
     assert job['status'] == 'pending' and job['attempts'] == 1 and job['archive']
     assert models.due_feedback_jobs() == []                    # not before the retry time
 
-    fb = client.get('/schueler/thema/testthema/rueckmeldung').get_json()
+    fb = client.get('/schueler/rueckmeldung').get_json()
     assert fb['status'] == 'pending' and fb['offline'] is True
     assert fb['aufgabe'] == 'Was will ich wissen?'
 
@@ -213,7 +214,7 @@ def test_feedback_callback_stores_hints_for_the_student(setup, client):
                                {'student_id': 'schueler.alex', 'hints': hints, 'error': None}]})
     assert r.status_code == 200
 
-    fb = client.get('/schueler/thema/testthema/rueckmeldung').get_json()
+    fb = client.get('/schueler/rueckmeldung').get_json()
     assert fb['status'] == 'done'
     assert [h['text'] for h in fb['hints']] == ['Welche Suchbegriffe?', 'Vertiefung', 'drei']
     assert fb['hints'][1]['criterion'] is None
@@ -253,7 +254,7 @@ def test_topic_page_embeds_feedback_and_kicks(setup, client):
     _upload(client, setup['student_id'])
     setup['kicks'].clear()
     html = client.get('/schueler/thema/testthema').get_data(as_text=True)
-    assert 'id="ai-feedback"' in html and '"status": "pending"' in html
+    assert 'id="ai-toast"' in html and '"status": "pending"' in html
     assert setup['kicks'] == [False]
 
 
@@ -276,7 +277,7 @@ def test_empty_hints_without_error_mean_all_met(setup, client):
     models.mark_feedback_sent(_jobs()[0]['id'], 'J1')
     _callback(client, {'kind': 'feedback', 'job_id': 'J1', 'status': 'completed', 'students': [
         {'student_id': 'schueler.alex', 'hints': [], 'error': None}]})
-    fb = client.get('/schueler/thema/testthema/rueckmeldung').get_json()
+    fb = client.get('/schueler/rueckmeldung').get_json()
     assert fb['status'] == 'done' and fb['hints'] == []
 
 
@@ -331,7 +332,7 @@ def test_task_not_covered_by_rubric_shows_no_box(setup, client, monkeypatch, err
     monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', FakeService((400, {'error': error})))
     feedback_sender.run_once()
     assert _jobs()[0]['status'] == 'not_covered'
-    assert client.get('/schueler/thema/testthema/rueckmeldung').get_json() == {'status': None}
+    assert client.get('/schueler/rueckmeldung').get_json() == {'status': None}
 
 
 def test_not_covered_hides_older_hints_too(setup, client, monkeypatch):
@@ -344,4 +345,53 @@ def test_not_covered_hides_older_hints_too(setup, client, monkeypatch):
     monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', FakeService(
         (400, {'error': "unit 'seilbahn_kl6_3_recherche' has no feedback for task 1 (has: [])"})))
     feedback_sender.run_once()
-    assert client.get('/schueler/thema/testthema/rueckmeldung').get_json() == {'status': None}
+    assert client.get('/schueler/rueckmeldung').get_json() == {'status': None}
+
+
+
+def _done(client, setup):
+    _upload(client, setup['student_id'])
+    models.mark_feedback_sent(_jobs()[0]['id'], 'J1')
+    models.import_feedback_result('J1', {'students': [
+        {'student_id': 'schueler.alex', 'hints': [{'criterion': 'x', 'text': 'Hinweis'}]}]})
+
+
+def test_pill_links_to_the_card_of_its_task(setup, client):
+    _done(client, setup)
+    fb = client.get('/schueler/rueckmeldung').get_json()
+    # visible position 2 = the task with reihenfolge 1 (Einführung is position 1)
+    assert fb['url'] == '/schueler/thema/testthema?aufgabe=2#ai-feedback'
+    assert fb['seen'] is False
+
+
+def test_opening_the_task_marks_seen_other_tasks_do_not(setup, client):
+    _done(client, setup)
+    client.get('/schueler/thema/testthema?aufgabe=3')
+    assert client.get('/schueler/rueckmeldung').get_json()['seen'] is False
+    html = client.get('/schueler/thema/testthema?aufgabe=2').get_data(as_text=True)
+    assert 'id="ai-feedback"' in html                      # the box sits in that card
+    assert client.get('/schueler/rueckmeldung').get_json()['seen'] is True
+
+
+def test_seen_by_post_only_own_and_finished(setup, client):
+    _upload(client, setup['student_id'])
+    job = _jobs()[0]['id']
+    client.post('/schueler/rueckmeldung/gesehen', json={'id': job})
+    assert _jobs()[0]['seen_at'] is None                    # still being checked
+    models.mark_feedback_sent(job, 'J1')
+    models.import_feedback_result('J1', {'students': [{'student_id': 'schueler.alex', 'hints': []}]})
+    client.post('/schueler/rueckmeldung/gesehen', json={'id': job})
+    assert _jobs()[0]['seen_at'] is not None
+
+
+def test_dashboard_carries_the_pill(setup, client):
+    _upload(client, setup['student_id'])
+    html = client.get('/schueler').get_data(as_text=True)
+    assert 'id="ai-toast"' in html and 'js/feedback_pill.js' in html
+
+
+def test_passed_card_folds_away(setup, client):
+    _upload(client, setup['student_id'])
+    html = client.get('/schueler/thema/testthema?aufgabe=2').get_data(as_text=True)
+    assert 'class="btn btn-secondary gate-more-btn"' in html
+    assert re.search(r'id="inline-gate-more" class="gate-more"\s+hidden', html)

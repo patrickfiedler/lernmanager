@@ -846,7 +846,8 @@ def init_db():
                 model TEXT,
                 created_at TEXT NOT NULL,
                 sent_at TEXT,
-                done_at TEXT
+                done_at TEXT,
+                seen_at TEXT  -- migrate_094: student opened the task with the hints
             );
             CREATE INDEX IF NOT EXISTS idx_feedback_job_status ON artifact_feedback_job(status);
             CREATE INDEX IF NOT EXISTS idx_feedback_job_topic ON artifact_feedback_job(student_task_id);
@@ -10620,24 +10621,42 @@ def mark_feedback_poll_later(job_row_id):
 
 
 def latest_feedback_for_topic(student_task_id):
-    """The newest feedback job of this topic for the student page, or None.
+    """The newest feedback of this topic, for the box in its upload card, or None."""
+    return _latest_feedback("student_task_id = ?", student_task_id)
 
-    Returns {id, status, task_pos, subtask_id, hints, waiting_since} -- the hints
-    of the newest upload only: an older upload's hints describe a file the
-    student has since replaced. 'superseded' never is the newest row."""
+
+def latest_feedback_for_student(student_id):
+    """The newest feedback across all of the student's topics, for the corner pill
+    on the dashboard and every topic page, or None."""
+    return _latest_feedback("student_id = ?", student_id)
+
+
+def _latest_feedback(where, value):
+    """Returns {id, status, student_task_id, task_pos, subtask_id, hints, offline, seen}
+    of the newest upload only: an older upload's hints describe a file the student
+    has since replaced. 'superseded' never is the newest row; 'not_covered' hides
+    everything (the rubric has no feedback for that task)."""
     with db_session() as conn:
         row = conn.execute(
-            "SELECT id, status, task_pos, subtask_id, hints_json, attempts, created_at "
-            "FROM artifact_feedback_job WHERE student_task_id = ? AND status != 'superseded' "
-            "ORDER BY id DESC LIMIT 1", (student_task_id,)).fetchone()
-    # not_covered hides the box: showing an older upload's hints instead would
-    # describe a file the student has since replaced.
+            "SELECT id, status, student_task_id, task_pos, subtask_id, hints_json, attempts, "
+            f"created_at, seen_at FROM artifact_feedback_job WHERE {where} "
+            "AND status != 'superseded' ORDER BY id DESC LIMIT 1", (value,)).fetchone()
     if not row or row['status'] == 'not_covered':
         return None
     return {
-        'id': row['id'], 'status': row['status'], 'task_pos': row['task_pos'],
-        'subtask_id': row['subtask_id'], 'created_at': row['created_at'],
+        'id': row['id'], 'status': row['status'], 'student_task_id': row['student_task_id'],
+        'task_pos': row['task_pos'], 'subtask_id': row['subtask_id'], 'created_at': row['created_at'],
         # pending after a failed attempt = the m920x is not reachable right now
         'offline': row['status'] == 'pending' and row['attempts'] > 0,
+        'seen': row['seen_at'] is not None,
         'hints': json.loads(row['hints_json']) if row['hints_json'] else [],
     }
+
+
+def mark_feedback_seen(job_row_id, student_id):
+    """The student has looked at these hints: the corner notice goes away.
+    Only a finished job counts, and only the student's own."""
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE artifact_feedback_job SET seen_at = ? WHERE id = ? AND student_id = ? "
+            "AND status = 'done' AND seen_at IS NULL", (_feedback_time(), job_row_id, student_id))

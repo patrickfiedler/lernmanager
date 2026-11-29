@@ -194,6 +194,8 @@
 </div>
 {% endif %}
 
+{% with pill_column='.container' %}{% include 'student/_feedback_pill.html' %}{% endwith %}
+
 <p class="text-center text-muted" style="margin-top: 1rem; font-size: 0.8rem;">
     Schwer zu lesen? <a href="{{ url_for('student_settings') }}" style="color: var(--primary);">Lesemodus aktivieren →</a>
 </p>

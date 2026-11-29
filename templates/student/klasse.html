@@ -354,81 +354,34 @@
             </details>
             {% endif %}
             {% if active_subtask and active_subtask.tipps %}
-            <details class="tipps-toggle" open>
+            <details class="tipps-toggle">
                 <summary>💡 Hilfe</summary>
                 <div class="tipps-content markdown-content">{{ active_subtask.tipps | markdown(topic_materials) }}</div>
             </details>
             {% endif %}
 
 
-            <!-- KI-Rückmeldung zur neuesten Abgabe dieses Themas (grading service, m920x).
-                 Own box, not inside a gate card: after a passed inline gate the page moves
-                 on to the next task and that card is gone. Rendered by renderAiFeedback(). -->
-            <div id="ai-feedback" class="ai-feedback-box mt-2" style="display:none;"
-                 data-url="{{ url_for('student_ai_feedback', slug=task|topic_slug) }}"></div>
             <script type="application/json" id="ai-feedback-data">{{ ai_feedback|tojson }}</script>
 
             <!-- Capstone Gate Checkpoint — shown when on the last subtask or already passed -->
             {% if capstone_gate and (capstone_gate_passed or (active_subtask and active_subtask.id == capstone_gate.id)) %}
-            {% set gate_formats = capstone_gate.artifact_gate.get('format', []) %}
-            <div id="gate-card" class="gate-card mt-2 {% if capstone_gate_passed %}gate-passed{% else %}gate-ready{% endif %}">
-                {% if capstone_gate_passed %}
-                <div class="gate-header">📎 Abgabe geprüft ✓</div>
-                <p class="gate-success-msg">Deine Datei wurde erfolgreich geprüft.</p>
-                {% if capstone_gate_llm_feedback %}
-                <div id="capstone-gate-feedback" class="mt-2"></div>
-                <script type="application/json" id="capstone-gate-feedback-data">{{ capstone_gate_llm_feedback|tojson }}</script>
-                {% endif %}
-                <p class="gate-desc" style="margin-top:0.75rem;">Neue Version einreichen:</p>
-                {% else %}
-                <div class="gate-header">📎 Datei prüfen</div>
-                <p class="gate-desc">Lade deine Datei hoch – sie muss geprüft sein, bevor du das Thema abschließen kannst.</p>
-                {% endif %}
-                {% if gate_formats %}<p class="gate-formats">Akzeptiert: {% for f in gate_formats %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
-                {% if unit_artifact_file %}{% include 'student/_artifact_file_details.html' %}{% endif %}
-                <div class="gate-upload-row">
-                    <input type="file" id="gate-file-input" class="artifact-file-input"
-                           {% if gate_formats %}accept="{{ gate_formats|join(',') }}"{% endif %}>
-                    <label for="gate-file-input" class="btn btn-secondary artifact-upload-btn">Datei auswählen</label>
-                    <span id="gate-filename" class="artifact-filename"></span>
-                </div>
-                <button id="gate-submit-btn" class="btn btn-primary mt-1" disabled
-                        data-url="{{ url_for('student_artifact_gate_check', slug=task|topic_slug, position=capstone_gate_position) }}">
-                    Datei prüfen
-                </button>
-                <div id="gate-result" class="gate-result" style="display:none;"></div>
-            </div>
+            {% with g_card_id='gate-card', g_prefix='gate', g_extra_class='', g_passed=capstone_gate_passed,
+                    g_formats=capstone_gate.artifact_gate.get('format', []), g_position=capstone_gate_position,
+                    g_intro='Lade deine Datei hoch – sie muss geprüft sein, bevor du das Thema abschließen kannst.',
+                    g_feedback_id='capstone-gate-feedback', g_llm_feedback=capstone_gate_llm_feedback,
+                    g_subtask_id=capstone_gate.id %}
+            {% include 'student/_gate_card.html' %}
+            {% endwith %}
             {% endif %}
             <!-- Inline gate card (non-capstone subtask gate) -->
             {% if inline_gate and not task.fertig %}
-            {% set inline_gate_formats = inline_gate.get('format', []) %}
-            <div id="inline-gate-card" class="gate-card gate-inline mt-2 {% if inline_gate_passed %}gate-passed{% else %}gate-ready{% endif %}">
-                {% if inline_gate_passed %}
-                <div class="gate-header">📎 Abgabe geprüft ✓</div>
-                <p class="gate-success-msg">Deine Datei wurde erfolgreich geprüft.</p>
-                {% if inline_gate_llm_feedback %}
-                <div id="inline-gate-feedback" class="mt-2"></div>
-                <script type="application/json" id="inline-gate-feedback-data">{{ inline_gate_llm_feedback|tojson }}</script>
-                {% endif %}
-                <p class="gate-desc" style="margin-top:0.75rem;">Neue Version einreichen:</p>
-                {% else %}
-                <div class="gate-header">📎 Datei prüfen</div>
-                <p class="gate-desc">Lade deine aktuelle Datei hoch, um deinen Fortschritt zu überprüfen.</p>
-                {% endif %}
-                {% if inline_gate_formats %}<p class="gate-formats">Akzeptiert: {% for f in inline_gate_formats %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
-                {% if unit_artifact_file %}{% include 'student/_artifact_file_details.html' %}{% endif %}
-                <div class="gate-upload-row">
-                    <input type="file" id="inline-gate-file-input" class="artifact-file-input"
-                           {% if inline_gate_formats %}accept="{{ inline_gate_formats|join(',') }}"{% endif %}>
-                    <label for="inline-gate-file-input" class="btn btn-secondary artifact-upload-btn">Datei auswählen</label>
-                    <span id="inline-gate-filename" class="artifact-filename"></span>
-                </div>
-                <button id="inline-gate-submit-btn" class="btn btn-primary mt-1" disabled
-                        data-url="{{ url_for('student_artifact_gate_check', slug=task|topic_slug, position=inline_gate_position) }}">
-                    Datei prüfen
-                </button>
-                <div id="inline-gate-result" class="gate-result" style="display:none;"></div>
-            </div>
+            {% with g_card_id='inline-gate-card', g_prefix='inline-gate', g_extra_class='gate-inline', g_passed=inline_gate_passed,
+                    g_formats=inline_gate.get('format', []), g_position=inline_gate_position,
+                    g_intro='Lade deine aktuelle Datei hoch, um deinen Fortschritt zu überprüfen.',
+                    g_feedback_id='inline-gate-feedback', g_llm_feedback=inline_gate_llm_feedback,
+                    g_subtask_id=active_subtask.id %}
+            {% include 'student/_gate_card.html' %}
+            {% endwith %}
             {% endif %}
 
             {% if active_subtask and active_subtask.fertig_wenn %}
@@ -650,6 +603,8 @@
     {% endif %}
 
 </div>
+
+{% if task %}{% with pill_column='.content-card' %}{% include 'student/_feedback_pill.html' %}{% endwith %}{% endif %}
 
 <!-- Split Pane Sidebar -->
 <div id="split-pane-sidebar" style="display:none">
@@ -1289,7 +1244,6 @@ function wireGateCard(prefix, feedbackId, keyword) {
                 html += renderFeedbackSplit(allFeedbackItems(data, filenameItem)) + rateNote;
                 if (data.ai_feedback === 'pending') {
                     html += `<p class="ai-feedback-note">⏳ Deine Abgabe wird geprüft. Mach weiter, die Hinweise erscheinen auf dieser Seite.</p>`;
-                    startAiFeedbackPoll();
                 } else if (data.ai_feedback_skipped) {
                     // only ever set in staff preview (app.py)
                     html += `<p class="ai-feedback-note" style="color:#6b7280;">👁 Nur in der Vorschau: Rückmeldung nicht gesendet: ${escapeHtml(data.ai_feedback_skipped)}</p>`;
@@ -1298,6 +1252,7 @@ function wireGateCard(prefix, feedbackId, keyword) {
                 resultDiv.innerHTML = html;
                 resultDiv.style.display = 'block';
                 submitBtn.style.display = 'none';
+                if (data.ai_feedback === 'pending' && window.FeedbackPill) FeedbackPill.start(resultDiv.querySelector('.ai-feedback-note'));
             } else {
                 markGateFailed(submitBtn.closest('.gate-card'));
                 let html = `<p class="gate-fail-msg">${data.message}</p>`;
@@ -1571,21 +1526,21 @@ wireGateCard('inline-gate', 'inline-gate-feedback', inlineGateKeyword);
 // --- Rückmeldung zur Abgabe (grading service on the m920x) ---
 // Hints are AI text: always set with textContent, never innerHTML.
 // Student wording is neutral on purpose, no "KI" (Patrick 2026-11-29, "for now").
-const AI_FEEDBACK_POLL_MS = 15000;
-const AI_FEEDBACK_MAX_POLLS = 40;          // 10 minutes, then the next page load asks again
-let aiFeedbackTimer = null;
-
+// The hints sit in the upload card of their own task (.ai-feedback-box[data-subtask-id]).
+// The corner pill (static/js/feedback_pill.js) asks the server and sends
+// 'feedback-update'; this page fills the box from it.
 function renderAiFeedback(fb) {
-    const box = document.getElementById('ai-feedback');
-    if (!box) return;
-    box.replaceChildren();
-    if (!fb || !fb.status) { box.style.display = 'none'; return; }
+    document.querySelectorAll('.ai-feedback-box').forEach(b => { b.replaceChildren(); b.style.display = 'none'; });
+    const box = fb ? document.querySelector(`.ai-feedback-box[data-subtask-id="${fb.subtask_id}"]`) : null;
+    if (box && fb.status) fillAiBox(box, fb);
+}
+
+function fillAiBox(box, fb) {
     const head = document.createElement('div');
     head.className = 'ai-feedback-head';
-    const about = fb.aufgabe ? ` zu „${fb.aufgabe}“` : '';
     const para = (text) => { const p = document.createElement('p'); p.textContent = text; box.appendChild(p); };
     if (fb.status === 'done') {
-        head.textContent = `💬 Rückmeldung${about}`;
+        head.textContent = '💬 Rückmeldung';
         box.appendChild(head);
         if (!fb.hints.length) {
             // hints [] without an error = every criterion of this task is met (contract)
@@ -1601,11 +1556,11 @@ function renderAiFeedback(fb) {
             para('Das sind Hinweise, keine Note. Du kannst deine Datei verbessern und neu hochladen.');
         }
     } else if (fb.status === 'failed') {
-        head.textContent = `💬 Rückmeldung${about}`;
+        head.textContent = '💬 Rückmeldung';
         box.appendChild(head);
         para('Zu dieser Abgabe gibt es diesmal keine Rückmeldung. Deine Abgabe zählt trotzdem.');
     } else {
-        head.textContent = `⏳ Rückmeldung${about}`;
+        head.textContent = '⏳ Rückmeldung';
         box.appendChild(head);
         para(fb.offline
             ? 'Die Rückmeldung kommt später. Deine Abgabe zählt trotzdem, mach einfach weiter.'
@@ -1614,29 +1569,19 @@ function renderAiFeedback(fb) {
     box.style.display = '';
 }
 
-function startAiFeedbackPoll() {
-    const box = document.getElementById('ai-feedback');
-    if (!box || aiFeedbackTimer) return;
-    let polls = 0;
-    aiFeedbackTimer = setInterval(() => {
-        if (++polls > AI_FEEDBACK_MAX_POLLS) { clearInterval(aiFeedbackTimer); aiFeedbackTimer = null; return; }
-        fetch(box.dataset.url, { credentials: 'same-origin' })
-            .then(r => r.ok ? r.json() : null)
-            .then(fb => {
-                if (!fb) return;
-                renderAiFeedback(fb);
-                if (!fb.status || fb.status === 'done' || fb.status === 'failed') {   // null = not covered
-                    clearInterval(aiFeedbackTimer); aiFeedbackTimer = null;
-                }
-            })
-            .catch(() => {});
-    }, AI_FEEDBACK_POLL_MS);
-}
+document.addEventListener('feedback-update', e => renderAiFeedback(e.detail));
 
 (function () {
     const data = document.getElementById('ai-feedback-data');
-    const fb = data ? JSON.parse(data.textContent) : null;
-    renderAiFeedback(fb);
-    if (fb && (fb.status === 'pending' || fb.status === 'sent')) startAiFeedbackPoll();
+    renderAiFeedback(data ? JSON.parse(data.textContent) : null);
+
+    // Passed upload card: everything below the header row folds out on „Neue Version".
+    document.querySelectorAll('.gate-more-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const more = document.getElementById(btn.getAttribute('aria-controls'));
+            more.hidden = !more.hidden;
+            btn.setAttribute('aria-expanded', String(!more.hidden));
+        });
+    });
 })();
 {% endblock %}

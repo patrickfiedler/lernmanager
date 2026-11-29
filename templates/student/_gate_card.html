@@ -1,0 +1,47 @@
+{# One upload card, used for the inline gate and the capstone gate (they were two
+   near-copies). Variables: g_card_id, g_prefix (element id prefix, the JS keys on it),
+   g_extra_class, g_passed, g_formats, g_position, g_intro, g_feedback_id,
+   g_llm_feedback, g_subtask_id.
+
+   Passed: one header row (status, file, „Neue Version"), the rest folded away --
+   students on the next task scrolled past ten lines of a finished check
+   (Patrick 2026-11-29). The hints of the grading service sit in the card of their
+   own task (.ai-feedback-box, filled by renderAiFeedback). #}
+<div id="{{ g_card_id }}" class="gate-card{% if g_extra_class %} {{ g_extra_class }}{% endif %} mt-2 {% if g_passed %}gate-passed{% else %}gate-ready{% endif %}">
+    <div class="gate-head-row">
+        <div class="gate-header">{% if g_passed %}📎 Abgabe geprüft ✓{% else %}📎 Datei prüfen{% endif %}</div>
+        {% if g_passed %}
+        {% if unit_artifact_file %}<span class="gate-summary-file">📄 {{ unit_artifact_file.original_filename }}</span>{% endif %}
+        <button type="button" class="btn btn-secondary gate-more-btn" aria-expanded="false"
+                aria-controls="{{ g_prefix }}-more">Neue Version</button>
+        {% endif %}
+    </div>
+    <div class="ai-feedback-box mt-2" data-subtask-id="{{ g_subtask_id }}"
+         {% if ai_feedback and ai_feedback.subtask_id == g_subtask_id %}id="ai-feedback"{% endif %}
+         style="display:none;"></div>
+    <div id="{{ g_prefix }}-more" class="gate-more" {% if g_passed %}hidden{% endif %}>
+        {% if g_passed %}
+        <p class="gate-success-msg">Deine Datei wurde erfolgreich geprüft.</p>
+        {% if g_llm_feedback %}
+        <div id="{{ g_feedback_id }}" class="mt-2"></div>
+        <script type="application/json" id="{{ g_feedback_id }}-data">{{ g_llm_feedback|tojson }}</script>
+        {% endif %}
+        <p class="gate-desc" style="margin-top:0.75rem;">Neue Version einreichen:</p>
+        {% else %}
+        <p class="gate-desc">{{ g_intro }}</p>
+        {% endif %}
+        {% if g_formats %}<p class="gate-formats">Akzeptiert: {% for f in g_formats %}<code>{{ f }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</p>{% endif %}
+        {% if unit_artifact_file %}{% include 'student/_artifact_file_details.html' %}{% endif %}
+        <div class="gate-upload-row">
+            <input type="file" id="{{ g_prefix }}-file-input" class="artifact-file-input"
+                   {% if g_formats %}accept="{{ g_formats|join(',') }}"{% endif %}>
+            <label for="{{ g_prefix }}-file-input" class="btn btn-secondary artifact-upload-btn">Datei auswählen</label>
+            <span id="{{ g_prefix }}-filename" class="artifact-filename"></span>
+        </div>
+        <button id="{{ g_prefix }}-submit-btn" class="btn btn-primary mt-1" disabled
+                data-url="{{ url_for('student_artifact_gate_check', slug=task|topic_slug, position=g_position) }}">
+            Datei prüfen
+        </button>
+        <div id="{{ g_prefix }}-result" class="gate-result" style="display:none;"></div>
+    </div>
+</div>

@@ -86,6 +86,8 @@ def test_criterion_closes_its_own_box_on_a_finished_thema(app, client, tmp_path)
     assert "fertig-wenn-callout--standalone" in page
 
 
-def test_hilfe_starts_open(app, client, tmp_path):
+def test_hilfe_starts_closed(app, client, tmp_path):
+    """Patrick 2026-11-29: try first, help on request -- and the page gets shorter.
+    Replaces "Hilfe opens by default" from 2026-08-30."""
     page = _page(app, client, tmp_path, gate_passed=True)
-    assert '<details class="tipps-toggle" open>' in page
+    assert '<details class="tipps-toggle">' in page

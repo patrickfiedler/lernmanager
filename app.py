@@ -6118,7 +6118,13 @@ def student_klasse(slug):
     # keeps its branch for when the service path shows feedback here.
     graded_artifact = None
 
-    ai_feedback = _ai_feedback_view(task['id'], subtasks)
+    ai_feedback = _ai_feedback_view(models.latest_feedback_for_topic(task['id']), subtasks, slug)
+    # Opening the task the hints belong to = seen: the corner notice goes away.
+    shown = current_subtask or next((s for s in subtasks if not s.get('erledigt')), None)
+    if (ai_feedback and ai_feedback['status'] == 'done' and not ai_feedback['seen']
+            and shown and shown['id'] == ai_feedback['subtask_id']):
+        models.mark_feedback_seen(ai_feedback['id'], student_id)
+        ai_feedback['seen'] = True
     feedback_sender.kick()   # retry what the m920x missed; never waits
 
     # Latest uploaded artifact file for this unit, if any -- shown as a download link next to
@@ -6611,32 +6617,58 @@ def student_artifact_gate_check(slug, position):
     return jsonify(result)
 
 
-def _ai_feedback_view(student_task_id, subtasks):
-    """The newest AI feedback of this topic as the student page shows it, or None.
-    One builder for the page and the status endpoint the page asks every 15 s."""
-    fb = models.latest_feedback_for_topic(student_task_id)
+def _ai_feedback_view(fb, subtasks, slug):
+    """A feedback row as the student pages show it, or None.
+    subtasks = the student's visible ones of that topic: `position` is what
+    ?aufgabe= expects, `url` is where the pill leads (the upload card of its task)."""
     if not fb:
         return None
     sub = next((s for s in subtasks if s['id'] == fb['subtask_id']), None)
     first = ((sub or {}).get('beschreibung') or '').strip().split('\n', 1)[0]
     fb['aufgabe'] = first.lstrip('#').strip() if first.startswith('#') else ''
+    fb['position'] = subtasks.index(sub) + 1 if sub else None
+    fb['url'] = (url_for('student_klasse', slug=slug, aufgabe=fb['position']) + '#ai-feedback'
+                 if sub else None)
     return fb
 
 
-@app.route('/schueler/thema/<slug>/rueckmeldung')
+def _student_ai_feedback(student_id):
+    """The newest feedback across the student's topics, with its link, or None."""
+    fb = models.latest_feedback_for_student(student_id)
+    if not fb:
+        return None
+    for klasse in models.get_student_klassen(student_id):
+        for t in models.get_all_student_tasks(student_id, klasse['id']):
+            if t['id'] == fb['student_task_id']:
+                visible = {s['id'] for s in models.get_visible_subtasks_for_student(
+                    student_id, klasse['id'], t['task_id'])}
+                subtasks = [s for s in models.get_student_subtask_progress(t['id'])
+                            if s['id'] in visible]
+                return _ai_feedback_view(fb, subtasks, topic_slug(t))
+    return None   # topic no longer assigned
+
+
+@app.route('/schueler/rueckmeldung')
 @student_required
-def student_ai_feedback(slug):
-    """Status of the newest AI feedback of this topic (JSON, asked by the page)."""
-    student_id = session['student_id']
-    task, klasse = _resolve_student_topic(student_id, slug)
-    if not task:
-        return jsonify({'error': 'Thema nicht gefunden'}), 404
+def student_ai_feedback():
+    """Newest feedback of the student (JSON), asked by the pill on the dashboard and
+    the topic pages, every 15 s while it is being checked."""
     feedback_sender.kick()
-    subtasks = models.get_student_subtask_progress(task['id'])
-    fb = _ai_feedback_view(task['id'], subtasks)
+    fb = _student_ai_feedback(session['student_id'])
     if not fb:
         return jsonify({'status': None})
-    return jsonify({k: fb[k] for k in ('id', 'status', 'offline', 'hints', 'aufgabe')})
+    return jsonify({k: fb[k] for k in ('id', 'status', 'offline', 'hints', 'aufgabe',
+                                       'subtask_id', 'seen', 'url')})
+
+
+@app.route('/schueler/rueckmeldung/gesehen', methods=['POST'])
+@student_required
+def student_ai_feedback_seen():
+    """The hints arrived while the student was on their task: the pill goes."""
+    job_id = (request.get_json(silent=True) or {}).get('id')
+    if isinstance(job_id, int):
+        models.mark_feedback_seen(job_id, session['student_id'])
+    return jsonify({'ok': True})
 
 
 def _feedback_login(student):

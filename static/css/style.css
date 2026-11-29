@@ -2080,6 +2080,45 @@ body.easy-reading-mode .step-box {
 .ai-feedback-box p { font-size: 0.875rem; color: #374151; margin: 0.25rem 0; }
 .ai-feedback-note { font-size: 0.875rem; color: #1d4ed8; margin: 0.4rem 0; }
 
+/* Passed upload card: one header row, the rest folds out on „Neue Version" */
+.gate-head-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.gate-head-row .gate-header { margin-bottom: 0; }
+.gate-summary-file { font-size: 0.875rem; color: #4b5563; }
+.gate-more-btn { margin-left: auto; padding: 0.25rem 0.75rem; font-size: 0.875rem; }
+.gate-more { margin-top: 0.5rem; }
+
+/* Feedback pill, bottom right of the page column (static/js/feedback_pill.js).
+   Visible, not distracting: small, grey while waiting, blue when the hints are in. */
+.ai-toast {
+    position: fixed;
+    bottom: 1rem;
+    right: 1rem;
+    z-index: 900;
+    padding: 0.45rem 0.9rem;
+    border-radius: 999px;
+    font-size: 0.875rem;
+    text-decoration: none;
+    color: #374151;
+    background: #f3f4f6;
+    border: 1px solid #d1d5db;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+    transition: transform 0.45s ease, background-color 0.3s, border-color 0.3s;
+}
+.ai-toast[hidden] { display: none; }
+.ai-toast:hover, .ai-toast:focus { text-decoration: underline; }
+.ai-toast-ready { color: #1e3a8a; background: #eff6ff; border-color: #93c5fd; }
+.ai-toast-pulse { animation: ai-toast-pulse 1.2s ease-out 1; }
+@keyframes ai-toast-pulse {
+    0% { box-shadow: 0 0 0 0 rgba(59, 130, 246, 0.45); }
+    100% { box-shadow: 0 0 0 12px rgba(59, 130, 246, 0); }
+}
+@media (max-width: 768px) {
+    .ai-toast { left: 0; right: 0; bottom: 0; border-radius: 0; text-align: center; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ai-toast { transition: none; }
+}
+
 /* Artifact feedback split (Gut so / Hier gibt's noch was zu tun) */
 .feedback-split {
     display: grid;

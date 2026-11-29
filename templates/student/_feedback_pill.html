@@ -1,0 +1,10 @@
+{# Corner pill for feedback being checked / arrived, on the dashboard and every topic
+   page (Patrick 2026-11-29). Behaviour: static/js/feedback_pill.js. data-column =
+   the element whose bottom right corner it sits in (not the window: an open material
+   pane takes the right half). #}
+<div aria-live="polite">
+    <a id="ai-toast" class="ai-toast" hidden href="#" data-column="{{ pill_column }}"
+       data-url="{{ url_for('student_ai_feedback') }}"
+       data-seen-url="{{ url_for('student_ai_feedback_seen') }}"></a>
+</div>
+<script src="{{ url_for('static', filename='js/feedback_pill.js') }}"></script>
