@@ -6624,11 +6624,12 @@ def student_ai_feedback(slug):
 def _queue_ai_feedback(student_id, student_task, klasse, subtask, graded, filename, file_bytes):
     """Queue the upload for AI feedback from the grading service and start sending.
 
-    Only for a class with the switch on, a task with a rubric keyword, and a
-    student with a network login (the service's key). The page does not wait:
+    Only for a class with the switch on, a task with a rubric keyword in a topic
+    with a unit_slug, and a student with a network login (the service's key). The page does not wait:
     feedback_sender works in a thread. Returns True if a job was queued."""
     if not (feedback_sender.enabled() and graded.get('keyword')
-            and models.klasse_has_ki_rueckmeldung(klasse['id'])):
+            and models.klasse_has_ki_rueckmeldung(klasse['id'])
+            and models.subtask_unit_slug(subtask['id'])):   # the service needs `unit`
         return False
     student = models.get_student(student_id)
     login = (student or {}).get('netzwerk_id')

@@ -34,7 +34,8 @@ def setup(app, tmp_path, monkeypatch):
     student_id = models.create_student("Alex", "Schueler", "kitest", "pw123")
     klasse_id = models.create_klasse("Testklasse")
     models.add_student_to_klasse(student_id, klasse_id)
-    task_id = models.create_task("Testthema", "", "", "MBI", "6", "pflicht")
+    task_id = models.create_task("Testthema", "", "", "MBI", "6", "pflicht",
+                                 unit_slug="seilbahn_kl6_3_recherche")
     models.create_subtask(task_id, "### Einführung", reihenfolge=0)
     models.create_subtask(task_id, "### Was will ich wissen?\nText", reihenfolge=1,
                           artifact_gate_json=json.dumps(GATE),
@@ -45,7 +46,7 @@ def setup(app, tmp_path, monkeypatch):
         conn.execute("UPDATE student SET netzwerk_id = 'schueler.alex', lernpfad = 'seilbahn' "
                      "WHERE id = ?", (student_id,))
     models.set_klasse_ki_rueckmeldung(klasse_id, True)
-    return {'student_id': student_id, 'klasse_id': klasse_id, 'kicks': kicks}
+    return {'student_id': student_id, 'klasse_id': klasse_id, 'task_id': task_id, 'kicks': kicks}
 
 
 def _upload(client, student_id, position=2):
@@ -141,8 +142,8 @@ def test_send_fields_and_no_names(setup, client, monkeypatch):
     [req] = fake.requests
     assert req.full_url == 'http://m920x.test/jobs' and req.get_method() == 'POST'
     f = _fields(req)
-    assert (f['mode'], f['task'], f['rubric'], f['provider']) == (
-        'feedback', '1', '6-3-meine-recherche', 'llama-server')
+    assert (f['mode'], f['unit'], f['task'], f['rubric'], f['provider']) == (
+        'feedback', 'seilbahn_kl6_3_recherche', '1', '6-3-meine-recherche', 'llama-server')
     assert f['idempotency_key'] == f"lm-feedback-{_jobs()[0]['id']}"
     assert json.loads(f['manifest'])['students'] == [{'login': 'schueler.alex', 'lernpfad': 'seilbahn'}]
     assert b'Alex' not in req.data.split(b'filename=')[0]     # no real name in the fields
@@ -260,3 +261,20 @@ def test_admin_switch(setup, as_admin):
     r = as_admin.post(f"/admin/klasse/{setup['klasse_id']}/ki-rueckmeldung", data={'on': '0'})
     assert r.status_code == 302
     assert not models.klasse_has_ki_rueckmeldung(setup['klasse_id'])
+
+
+def test_no_job_for_a_topic_without_unit_slug(setup, client):
+    """The service refuses feedback mode without `unit` (400, final): never send it."""
+    with models.db_session() as conn:
+        conn.execute("UPDATE task SET unit_slug = NULL WHERE id = ?", (setup['task_id'],))
+    assert 'ai_feedback' not in _upload(client, setup['student_id'])
+    assert _jobs() == []
+
+
+def test_empty_hints_without_error_mean_all_met(setup, client):
+    _upload(client, setup['student_id'])
+    models.mark_feedback_sent(_jobs()[0]['id'], 'J1')
+    _callback(client, {'kind': 'feedback', 'job_id': 'J1', 'status': 'completed', 'students': [
+        {'student_id': 'schueler.alex', 'hints': [], 'error': None}]})
+    fb = client.get('/schueler/thema/testthema/rueckmeldung').get_json()
+    assert fb['status'] == 'done' and fb['hints'] == []

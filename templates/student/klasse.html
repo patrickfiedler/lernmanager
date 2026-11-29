@@ -1584,7 +1584,8 @@ function renderAiFeedback(fb) {
         head.textContent = `💬 Rückmeldung${about} ✨ KI`;
         box.appendChild(head);
         if (!fb.hints.length) {
-            para('✅ Die KI hat nichts gefunden, was noch fehlt.');
+            // hints [] without an error = every criterion of this task is met (contract)
+            para('✅ Alles da, was diese Aufgabe verlangt.');
         } else {
             const ul = document.createElement('ul');
             fb.hints.forEach(h => {

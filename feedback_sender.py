@@ -104,7 +104,12 @@ def _request(method, path, body=None, content_type=None):
 
 
 def _send(job):
+    if not job.get('unit'):
+        # Topic lost its unit_slug (or the task its topic) since the upload.
+        models.mark_feedback_failed(job['id'], 'Thema ohne unit_slug')
+        return
     fields = {
+        'unit': job['unit'],
         'rubric': job['rubric'],
         'mode': 'feedback',
         'task': str(job['task_pos']),

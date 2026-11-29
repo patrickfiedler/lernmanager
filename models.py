@@ -10505,13 +10505,26 @@ def create_feedback_job(student_id, student_task_id, subtask_id, task_pos, rubri
         return cur.lastrowid
 
 
+def subtask_unit_slug(subtask_id):
+    """unit_slug of the topic a task belongs to, or None. The service needs it next
+    to `task`: a Seilbahn twin has the same reihenfolge numbers but other tasks, so
+    the twin sends its own slug, never seilbahn_of."""
+    with db_session() as conn:
+        row = conn.execute("SELECT t.unit_slug FROM subtask s JOIN task t ON t.id = s.task_id "
+                           "WHERE s.id = ?", (subtask_id,)).fetchone()
+    return (row['unit_slug'] or None) if row else None
+
+
 def due_feedback_jobs():
-    """Pending jobs whose retry time has come, oldest first."""
+    """Pending jobs whose retry time has come, oldest first, with the topic's
+    unit_slug as `unit` (read at send time, so it follows the topic)."""
     with db_session() as conn:
         return [dict(r) for r in conn.execute(
-            "SELECT * FROM artifact_feedback_job WHERE status = 'pending' "
-            "AND (next_attempt_at IS NULL OR next_attempt_at <= ?) "
-            "ORDER BY id", (_feedback_time(),)).fetchall()]
+            "SELECT j.*, t.unit_slug AS unit FROM artifact_feedback_job j "
+            "LEFT JOIN subtask s ON s.id = j.subtask_id LEFT JOIN task t ON t.id = s.task_id "
+            "WHERE j.status = 'pending' "
+            "AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= ?) "
+            "ORDER BY j.id", (_feedback_time(),)).fetchall()]
 
 
 def feedback_jobs_to_poll():
