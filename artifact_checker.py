@@ -97,8 +97,13 @@ def check_filename(filename: str, expected_filename: str, student_vorname: str =
     )
     # "enthält", not "ist": the check accepts a name that carries the expected one
     # plus a version suffix, and the criterion has to describe what is actually tested.
-    return {'criterion': f'Dateiname enthält „{expected_display}“', 'passed': passed,
+    item = {'criterion': f'Dateiname enthält „{expected_display}“', 'passed': passed,
             'note': note, 'source': 'deterministic'}
+    if not passed:
+        # What to do, in one sentence: the upload card shows open points as one list
+        # of hints, without the criterion/note split (Patrick 2026-11-29).
+        item['hint'] = f'Benenne deine Datei so, dass „{expected_display}“ darin steht. {note}'
+    return item
 
 
 def _result(issues: list, matches: list = None, warnings: list = None) -> dict:

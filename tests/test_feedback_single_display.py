@@ -1,5 +1,8 @@
 """Each gate card owns exactly ONE persisted feedback display.
 
+Since 2026-11-29 that is the card's common box (.ai-feedback-box): open points of
+the gate, the file name check and the grading service in one list.
+
 Feedback was rendered in three places at once: the card's own block, the live
 AJAX result, and a flat copy inside the "Deine Datei" fold-out
 (_artifact_file_details.html). The fold-out copy is gone; the inline gate now
@@ -7,6 +10,7 @@ has its own block instead of borrowing the fold-out's.
 """
 import json
 import os
+import re
 import config
 import models
 
@@ -55,19 +59,25 @@ def _page(client, student_id):
     return client.get("/schueler/thema/testthema").get_data(as_text=True)
 
 
-def test_capstone_card_has_exactly_one_feedback_block(app, client, tmp_path):
-    html = _page(client, _setup(app, tmp_path, 1))
+def _gate_items(html):
+    import html as html_mod
+    import json as json_mod
+    return [json_mod.loads(html_mod.unescape(m))
+            for m in re.findall(r'data-gate-items="([^"]*)"', html)]
 
-    assert html.count('id="capstone-gate-feedback-data"') == 1
-    # The fold-out must not repeat it in the old flat style.
+
+def test_capstone_card_has_exactly_one_feedback_block(app, client, tmp_path):
+    """Since 2026-11-29 the card's one box carries the open points as data; the stored
+    open point appears exactly once on the page (Patrick: one common box)."""
+    html = _page(client, _setup(app, tmp_path, 1))
     assert html.count("Enthaelt eine Einleitung") == 1
+    assert _gate_items(html) == [["Enthaelt eine Einleitung. Fehlt noch."]]
 
 
 def test_inline_card_renders_its_own_feedback_block(app, client, tmp_path):
     html = _page(client, _setup(app, tmp_path, 2))
-
-    assert 'id="inline-gate-feedback-data"' in html
     assert html.count("Enthaelt eine Einleitung") == 1
+    assert ["Enthaelt eine Einleitung. Fehlt noch."] in _gate_items(html)
 
 
 def test_foldout_never_renders_the_flat_feedback_list(app, client, tmp_path):

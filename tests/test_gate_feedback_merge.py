@@ -94,30 +94,22 @@ def _source():
 
 
 def test_client_merges_instead_of_choosing():
-    """Source-level guard: no Flask response reveals which branch the card rendered.
-    Both gates must go through allFeedbackItems(), and the old either/or must be gone.
-
-    Two call sites since 2026-09-04, not four: the capstone and inline gates now share
-    one body (wireGateCard), so pass/fail is the only axis left. That the two gates
-    cannot diverge here at all is the stronger version of what this test was checking --
-    the bug it was written for (f6a4402) was exactly one copy drifting from the other.
-    """
+    """Source-level guard: no Flask response reveals what the card rendered. Since
+    2026-11-29 every upload result goes through gateOpenItems() into the card's one
+    box (fillFeedbackBox); the old two-column split is not used by the gate any more."""
     source = _source()
-    assert "function allFeedbackItems(" in source
-    calls = re.findall(r"renderFeedbackSplit\(allFeedbackItems\(data, filenameItem\)\)", source)
-    assert len(calls) == 2, "expected 2 call sites (pass/fail in the shared gate body)"
-    assert "renderFeedbackSplit(data.llm_feedback)" not in source, \
-        "rendering llm_feedback alone drops every structural gate hit"
-    assert not re.search(r"if \(data\.llm_feedback && data\.llm_feedback\.length\)", source), \
-        "the two feedback sources are merged now, not chosen between"
+    assert "function gateOpenItems(" in source
+    assert len(re.findall(r"= gateOpenItems\(data, filenameItem\)", source)) == 1, \
+        "one call in the shared gate body, pass and fail alike"
+    assert "renderFeedbackSplit(allFeedbackItems" not in source
 
 
 def test_merge_keeps_gate_hits_first():
-    """Deterministic facts before the LLM's judgement -- and the keyword fallback is
-    dropped exactly when the server already ran the exact check."""
+    """Blocking gate points first, then the file name, then soft warnings -- and the
+    keyword fallback is dropped exactly when the server ran the exact check."""
     source = _source()
-    fn = re.search(r"function allFeedbackItems\(data, filenameItem\) \{(.*?)\n\}", source, re.S)
-    assert fn, "allFeedbackItems not found"
+    fn = re.search(r"function gateOpenItems\(data, filenameItem\) \{(.*?)\n\}", source, re.S)
+    assert fn, "gateOpenItems not found"
     body = fn.group(1)
-    assert "data.filename_checked ? null : filenameItem" in body
-    assert body.index("gateFeedbackItems") < body.index("data.llm_feedback")
+    assert "!data.filename_checked && filenameItem" in body
+    assert body.index("data.details") < body.index("data.llm_feedback") < body.index("data.warnings")

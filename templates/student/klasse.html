@@ -368,7 +368,7 @@
             {% with g_card_id='gate-card', g_prefix='gate', g_extra_class='', g_passed=capstone_gate_passed,
                     g_formats=capstone_gate.artifact_gate.get('format', []), g_position=capstone_gate_position,
                     g_intro='Lade deine Datei hoch – sie muss geprüft sein, bevor du das Thema abschließen kannst.',
-                    g_feedback_id='capstone-gate-feedback', g_llm_feedback=capstone_gate_llm_feedback,
+                    g_llm_feedback=capstone_gate_llm_feedback,
                     g_subtask_id=capstone_gate.id %}
             {% include 'student/_gate_card.html' %}
             {% endwith %}
@@ -378,7 +378,7 @@
             {% with g_card_id='inline-gate-card', g_prefix='inline-gate', g_extra_class='gate-inline', g_passed=inline_gate_passed,
                     g_formats=inline_gate.get('format', []), g_position=inline_gate_position,
                     g_intro='Lade deine aktuelle Datei hoch, um deinen Fortschritt zu überprüfen.',
-                    g_feedback_id='inline-gate-feedback', g_llm_feedback=inline_gate_llm_feedback,
+                    g_llm_feedback=inline_gate_llm_feedback,
                     g_subtask_id=active_subtask.id %}
             {% include 'student/_gate_card.html' %}
             {% endwith %}
@@ -972,22 +972,6 @@ function escapeHtml(str) {
     return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-// Structural gate results arrive as bare strings; reshape them into the shared
-// feedback contract so they render in the same split table as LLM criteria.
-// Warnings count as "noch was zu tun" -- the split view has no third column.
-function gateFeedbackItems(matches, details, warnings, filenameItem) {
-    const items = [];
-    if (filenameItem) {
-        items.push({ criterion: filenameItem.text, passed: filenameItem.type === 'pass',
-                     severity: filenameItem.type === 'warn' ? 'warn' : undefined,
-                     source: 'deterministic' });
-    }
-    (matches || []).forEach(m => items.push({ criterion: m, passed: true, source: 'deterministic' }));
-    (warnings || []).forEach(w => items.push({ criterion: w, passed: false, severity: 'warn',
-                                               source: 'deterministic' }));
-    (details || []).forEach(d => items.push({ criterion: d, passed: false, source: 'deterministic' }));
-    return items;
-}
 
 // One list, two sources: deterministic gate hits first, LLM criteria after.
 // These used to be an either/or -- and llm_feedback always won, because the
@@ -1030,10 +1014,18 @@ function markGatePassed(card) {
     if (desc) desc.textContent = 'Neue Version einreichen:';
 }
 
-function allFeedbackItems(data, filenameItem) {
-    return gateFeedbackItems(data.matches, data.details, data.warnings,
-                             data.filename_checked ? null : filenameItem)
-           .concat(data.llm_feedback || []);
+// Open points of one upload, as plain sentences for the card's feedback box:
+// blocking gate points first (quick fixes), then the file name, then soft warnings.
+// What is fine is not listed (Patrick 2026-11-29: one box, only what needs doing).
+// The client's keyword check is only a fallback for when the server did not run
+// the exact expected_filename check -- the two can disagree.
+function gateOpenItems(data, filenameItem) {
+    const items = (data.details || []).slice();
+    (data.llm_feedback || []).filter(i => !i.passed)
+        .forEach(i => items.push(i.hint || `${i.criterion}. ${i.note || ''}`.trim()));
+    if (!data.filename_checked && filenameItem && filenameItem.type === 'warn') items.push(filenameItem.text);
+    (data.warnings || []).forEach(w => items.push(w));
+    return items;
 }
 
 // Smooth scroll to element on page load if hash is present
@@ -1177,17 +1169,11 @@ function adjustZoom(delta) {
    The old code restored the label only in its two failure branches, so a throw
    anywhere in the render left the button disabled with a frozen spinner and no way
    back except re-picking a file. */
-function wireGateCard(prefix, feedbackId, keyword) {
+function wireGateCard(prefix, keyword) {
     const fileInput = document.getElementById(prefix + '-file-input');
     const filenameSpan = document.getElementById(prefix + '-filename');
     const submitBtn = document.getElementById(prefix + '-submit-btn');
     const resultDiv = document.getElementById(prefix + '-result');
-
-    const initialFeedbackEl = document.getElementById(feedbackId);
-    const initialFeedbackData = document.getElementById(feedbackId + '-data');
-    if (initialFeedbackEl && initialFeedbackData) {
-        initialFeedbackEl.innerHTML = renderFeedbackSplit(JSON.parse(initialFeedbackData.textContent));
-    }
     if (!fileInput) return;
 
     fileInput.addEventListener('change', function() {
@@ -1232,19 +1218,18 @@ function wireGateCard(prefix, feedbackId, keyword) {
                 resultDiv.style.display = 'block';
                 return;
             }
-            // The result below describes the newly uploaded file, so feedback rendered
-            // from the previous upload is stale -- drop it rather than leaving two
-            // feedback tables stacked in one card.
-            if (initialFeedbackEl) initialFeedbackEl.innerHTML = '';
+            // One box per card: the open points of THIS upload replace those of the
+            // previous one, and the service's hints for it are still to come.
+            const card = submitBtn.closest('.gate-card');
+            const box = card.querySelector('.ai-feedback-box');
+            box._gateItems = gateOpenItems(data, filenameItem);
+            box._gateFailed = !data.passed;
+            box._fb = (data.passed && data.ai_feedback === 'pending') ? { status: 'pending', hints: [] } : null;
+            fillFeedbackBox(box);
             if (data.passed) {
-                const rateNote = (data.checks_remaining !== undefined && data.checks_remaining <= 3 && data.checks_remaining > 0)
-                    ? `<p style="font-size:0.8rem;color:#6b7280;">Noch ${data.checks_remaining} KI-Check${data.checks_remaining === 1 ? '' : 's'} übrig.</p>` : '';
-                markGatePassed(submitBtn.closest('.gate-card'));
-                let html = `<p class="gate-success-msg" style="margin-bottom:0.5rem;">✓ Abgabe geprüft!</p>`;
-                html += renderFeedbackSplit(allFeedbackItems(data, filenameItem)) + rateNote;
-                if (data.ai_feedback === 'pending') {
-                    html += `<p class="ai-feedback-note">⏳ Deine Abgabe wird geprüft. Mach weiter, die Hinweise erscheinen auf dieser Seite.</p>`;
-                } else if (data.ai_feedback_skipped) {
+                markGatePassed(card);
+                let html = '';
+                if (data.ai_feedback_skipped) {
                     // only ever set in staff preview (app.py)
                     html += `<p class="ai-feedback-note" style="color:#6b7280;">👁 Nur in der Vorschau: Rückmeldung nicht gesendet: ${escapeHtml(data.ai_feedback_skipped)}</p>`;
                 }
@@ -1252,27 +1237,23 @@ function wireGateCard(prefix, feedbackId, keyword) {
                 resultDiv.innerHTML = html;
                 resultDiv.style.display = 'block';
                 submitBtn.style.display = 'none';
-                if (data.ai_feedback === 'pending' && window.FeedbackPill) FeedbackPill.start(resultDiv.querySelector('.ai-feedback-note'));
+                if (data.ai_feedback === 'pending' && window.FeedbackPill) FeedbackPill.start(box.querySelector('.ai-feedback-wait'));
             } else {
-                markGateFailed(submitBtn.closest('.gate-card'));
-                let html = `<p class="gate-fail-msg">${data.message}</p>`;
-                // No "trotzdem weitermachen" escape on the inline gate any more: it
-                // existed to get past a checkbox the gate was hiding, and nothing hides
-                // it now. The ordinary completion checkbox below the card is the one way
-                // to move on, so the student is not offered two controls doing one thing.
-                html += renderFeedbackSplit(allFeedbackItems(data, filenameItem));
-                resultDiv.innerHTML = html;
-                resultDiv.style.display = 'block';
+                // No "trotzdem weitermachen" escape on the inline gate any more: the
+                // ordinary completion checkbox below the card is the one way to move on.
+                markGateFailed(card);
+                resultDiv.innerHTML = '';
+                resultDiv.style.display = 'none';
             }
         });
     });
 }
 
 {% if capstone_gate %}
-wireGateCard('gate', 'capstone-gate-feedback', capstoneGateKeyword);
+wireGateCard('gate', capstoneGateKeyword);
 {% endif %}
 {% if inline_gate %}
-wireGateCard('inline-gate', 'inline-gate-feedback', inlineGateKeyword);
+wireGateCard('inline-gate', inlineGateKeyword);
 {% endif %}
 
 {% if student and student.step_checkboxes and session.student_id %}
@@ -1523,57 +1504,66 @@ wireGateCard('inline-gate', 'inline-gate-feedback', inlineGateKeyword);
     });
 })();
 
-// --- Rückmeldung zur Abgabe (grading service on the m920x) ---
+// --- Feedback box of an upload card ---
+// One list per card: open points of the gate and the file name check
+// (box._gateItems), then the grading service's hints (box._fb). Students need not
+// know which part of the app found what; what is fine is not listed
+// (Patrick 2026-11-29). Wording neutral, no "KI" (for now).
 // Hints are AI text: always set with textContent, never innerHTML.
-// Student wording is neutral on purpose, no "KI" (Patrick 2026-11-29, "for now").
-// The hints sit in the upload card of their own task (.ai-feedback-box[data-subtask-id]).
 // The corner pill (static/js/feedback_pill.js) asks the server and sends
-// 'feedback-update'; this page fills the box from it.
-function renderAiFeedback(fb) {
-    document.querySelectorAll('.ai-feedback-box').forEach(b => { b.replaceChildren(); b.style.display = 'none'; });
-    const box = fb ? document.querySelector(`.ai-feedback-box[data-subtask-id="${fb.subtask_id}"]`) : null;
-    if (box && fb.status) fillAiBox(box, fb);
-}
+// 'feedback-update'; the box of the matching task takes it.
+function fillFeedbackBox(box) {
+    const items = box._gateItems || [];
+    const fb = box._fb;
+    const status = fb && fb.status;
+    const waiting = status === 'pending' || status === 'sent';
+    const all = items.concat(status === 'done' ? fb.hints.map(h => h.text) : []);
+    box.replaceChildren();
+    if (!all.length && !status) { box.style.display = 'none'; return; }
 
-function fillAiBox(box, fb) {
+    const para = (text, cls) => {
+        const p = document.createElement('p'); p.textContent = text;
+        if (cls) p.className = cls;
+        box.appendChild(p);
+    };
     const head = document.createElement('div');
     head.className = 'ai-feedback-head';
-    const para = (text) => { const p = document.createElement('p'); p.textContent = text; box.appendChild(p); };
-    if (fb.status === 'done') {
-        head.textContent = '💬 Rückmeldung';
-        box.appendChild(head);
-        if (!fb.hints.length) {
-            // hints [] without an error = every criterion of this task is met (contract)
-            para('✅ Alles da, was diese Aufgabe verlangt.');
-        } else {
-            const ul = document.createElement('ul');
-            fb.hints.forEach(h => {
-                const li = document.createElement('li');
-                li.textContent = h.text;
-                ul.appendChild(li);
-            });
-            box.appendChild(ul);
-            para('Das sind Hinweise, keine Note. Du kannst deine Datei verbessern und neu hochladen.');
-        }
-    } else if (fb.status === 'failed') {
-        head.textContent = '💬 Rückmeldung';
-        box.appendChild(head);
+    head.textContent = box._gateFailed ? '💬 Noch nicht vollständig' : '💬 Rückmeldung';
+    box.appendChild(head);
+    if (all.length) {
+        const ul = document.createElement('ul');
+        all.forEach(text => { const li = document.createElement('li'); li.textContent = text; ul.appendChild(li); });
+        box.appendChild(ul);
+    } else if (status === 'done') {
+        // hints [] without an error = every criterion of this task is met (contract)
+        para('✅ Alles da, was diese Aufgabe verlangt.');
+    } else if (status === 'failed') {
         para('Zu dieser Abgabe gibt es diesmal keine Rückmeldung. Deine Abgabe zählt trotzdem.');
-    } else {
-        head.textContent = '⏳ Rückmeldung';
-        box.appendChild(head);
-        para(fb.offline
-            ? 'Die Rückmeldung kommt später. Deine Abgabe zählt trotzdem, mach einfach weiter.'
-            : 'Deine Abgabe wird geprüft. Mach weiter, die Hinweise erscheinen hier.');
     }
+    if (waiting) {
+        const more = all.length ? 'Weitere Hinweise' : 'Die Hinweise';
+        para(fb.offline ? `⏳ ${more} kommen später. Mach einfach weiter.`
+                        : `⏳ ${more} kommen gleich. Mach weiter, sie erscheinen hier.`, 'ai-feedback-wait');
+    }
+    if (all.length) para('Das sind Hinweise, keine Note. Du kannst deine Datei verbessern und neu hochladen.', 'ai-feedback-foot');
     box.style.display = '';
 }
 
-document.addEventListener('feedback-update', e => renderAiFeedback(e.detail));
+document.addEventListener('feedback-update', e => {
+    const fb = e.detail;
+    if (!fb || !fb.subtask_id) return;
+    document.querySelectorAll(`.ai-feedback-box[data-subtask-id="${fb.subtask_id}"]`)
+        .forEach(box => { box._fb = fb; fillFeedbackBox(box); });
+});
 
 (function () {
     const data = document.getElementById('ai-feedback-data');
-    renderAiFeedback(data ? JSON.parse(data.textContent) : null);
+    const fb = data ? JSON.parse(data.textContent) : null;
+    document.querySelectorAll('.ai-feedback-box').forEach(box => {
+        box._gateItems = JSON.parse(box.dataset.gateItems || '[]');
+        box._fb = (fb && String(fb.subtask_id) === box.dataset.subtaskId) ? fb : null;
+        fillFeedbackBox(box);
+    });
 
     // Passed upload card: everything below the header row folds out on „Neue Version".
     document.querySelectorAll('.gate-more-btn').forEach(btn => {

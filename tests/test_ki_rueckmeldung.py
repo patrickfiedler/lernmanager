@@ -393,5 +393,5 @@ def test_dashboard_carries_the_pill(setup, client):
 def test_passed_card_folds_away(setup, client):
     _upload(client, setup['student_id'])
     html = client.get('/schueler/thema/testthema?aufgabe=2').get_data(as_text=True)
-    assert 'class="btn btn-secondary gate-more-btn"' in html
+    assert 'class="btn gate-more-btn"' in html and 'Neue Version hochladen' in html
     assert re.search(r'id="inline-gate-more" class="gate-more"\s+hidden', html)

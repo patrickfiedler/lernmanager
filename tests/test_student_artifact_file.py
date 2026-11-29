@@ -197,16 +197,11 @@ def test_second_checkpoint_overwrites_first_checkpoints_file(app, client, tmp_pa
     assert page.status_code == 200
     assert f"/artefakt-datei/{student_id}/{task_id}/download".encode() in page.data
 
-    # Fold-out states which checkpoint the file was last checked for (checkpoint 2 = "Aufgabe 2"),
-    # and lists earlier checkpoints still structurally satisfied by the current file (checkpoint 1
-    # = "Aufgabe 1") -- but not checkpoint 2 itself again, since its own criteria are shown right
-    # below instead of a redundant/contradictory pass checkmark.
+    # Since 2026-11-29 the „Deine Datei" fold-out is gone (Patrick: unclutter): the file
+    # name in the card's header row is the download link, checked above. Earlier tasks
+    # the file no longer meets would come as open points in the card's box.
     body = page.get_data(as_text=True)
-    assert "Aufgabe 1" in body
-    assert "Aufgabe 2" in body
-    # Criteria from the last checkpoint (checkpoint 2) are shown, plain text, no grading
-    assert "Titelfolie vorhanden" in body
-    assert "Mindestens 3 Folien" in body
+    assert "Deine Datei:" not in body
 
 
 def test_download_ownership_check(app, client, tmp_path):

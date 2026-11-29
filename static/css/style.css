@@ -2084,8 +2084,16 @@ body.easy-reading-mode .step-box {
 .gate-head-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .gate-head-row .gate-header { margin-bottom: 0; }
 .gate-summary-file { font-size: 0.875rem; color: #4b5563; }
-.gate-more-btn { margin-left: auto; padding: 0.25rem 0.75rem; font-size: 0.875rem; }
+/* Outline in the primary colour: easier to spot than grey, quieter than a filled button */
+.gate-more-btn {
+    margin-left: auto;
+    background: #fff;
+    color: var(--primary);
+    border: 1px solid var(--primary);
+}
+.gate-more-btn:hover, .gate-more-btn[aria-expanded="true"] { background: #eff6ff; }
 .gate-more { margin-top: 0.5rem; }
+.gate-upload-row .gate-formats { margin: 0; }
 
 /* Feedback pill, bottom right of the page column (static/js/feedback_pill.js).
    Visible, not distracting: small, grey while waiting, blue when the hints are in. */
