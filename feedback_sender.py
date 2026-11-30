@@ -22,11 +22,10 @@ import models
 
 CONNECT_TIMEOUT = 10        # seconds, inside the thread only
 _MIN_KICK_INTERVAL = 30     # page loads come often; the rows carry the real retry time
-# The service's 400 texts when the rubric has no per-task feedback for this upload
+# The service's 400 `code` when the rubric has no per-task feedback for this upload
 # (grading-with-llm src/grading/feedback_tasks.py, criteria_for_task). Not an error:
 # the rubric just does not cover this task yet, so the student sees no box at all.
-NOT_COVERED = ("has no feedback_tasks", "is not in this rubric's feedback_tasks",
-               "has no feedback for task")
+NOT_COVERED = 'task_not_covered'
 _lock = threading.Lock()
 _last_kick = 0.0
 
@@ -129,8 +128,8 @@ def _send(job):
     try:
         _, data = _request('POST', '/jobs', body, ctype)
     except urllib.error.HTTPError as e:
-        detail = _error_text(e)
-        if e.code == 400 and any(p in detail for p in NOT_COVERED):
+        detail, code = _error_body(e)
+        if e.code == 400 and code == NOT_COVERED:
             models.mark_feedback_failed(job['id'], detail, status='not_covered')
         elif 400 <= e.code < 500 and e.code not in (408, 429):
             # The service read the request and refused it (unknown rubric, broken
@@ -163,8 +162,10 @@ def _poll(job):
     models.import_feedback_result(job['job_id'], data)
 
 
-def _error_text(e):
+def _error_body(e):
+    """(error text, code) of a service error response; code is None for most."""
     try:
-        return json.loads(e.read() or b'{}').get('error', '')[:300]
+        body = json.loads(e.read() or b'{}')
+        return str(body.get('error', ''))[:300], body.get('code')
     except Exception:
-        return ''
+        return '', None

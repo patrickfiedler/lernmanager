@@ -329,7 +329,8 @@ def test_reason_shown_in_preview_only(setup, app, as_admin):
 def test_task_not_covered_by_rubric_shows_no_box(setup, client, monkeypatch, error):
     """The rubric does not cover this task yet: no box, not "keine Rückmeldung"."""
     _upload(client, setup['student_id'])
-    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', FakeService((400, {'error': error})))
+    monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen',
+                        FakeService((400, {'error': error, 'code': 'task_not_covered'})))
     feedback_sender.run_once()
     assert _jobs()[0]['status'] == 'not_covered'
     assert client.get('/schueler/rueckmeldung').get_json() == {'status': None}
@@ -343,7 +344,8 @@ def test_not_covered_hides_older_hints_too(setup, client, monkeypatch):
                                                        'hints': [{'criterion': 'x', 'text': 'alt'}]}]})
     _upload(client, setup['student_id'])
     monkeypatch.setattr(feedback_sender.urllib.request, 'urlopen', FakeService(
-        (400, {'error': "unit 'seilbahn_kl6_3_recherche' has no feedback for task 1 (has: [])"})))
+        (400, {'error': "unit 'seilbahn_kl6_3_recherche' has no feedback for task 1 (has: [])",
+               'code': 'task_not_covered'})))
     feedback_sender.run_once()
     assert client.get('/schueler/rueckmeldung').get_json() == {'status': None}
 
@@ -395,3 +397,4 @@ def test_passed_card_folds_away(setup, client):
     html = client.get('/schueler/thema/testthema?aufgabe=2').get_data(as_text=True)
     assert 'class="btn gate-more-btn"' in html and 'Neue Version hochladen' in html
     assert re.search(r'id="inline-gate-more" class="gate-more"\s+hidden', html)
+
