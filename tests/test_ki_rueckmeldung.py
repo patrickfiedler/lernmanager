@@ -398,3 +398,17 @@ def test_passed_card_folds_away(setup, client):
     assert 'class="btn gate-more-btn"' in html and 'Neue Version hochladen' in html
     assert re.search(r'id="inline-gate-more" class="gate-more"\s+hidden', html)
 
+
+def test_feedback_keeps_every_criterion_for_the_trial(setup, client):
+    """Met criteria give no hint; the trial still needs their points before/after."""
+    _upload(client, setup['student_id'])
+    models.mark_feedback_sent(_jobs()[0]['id'], 'J1')
+    criteria = [{'name': 'Suchversuch 1', 'score': 1, 'max_score': 2, 'feedback': 'Welche Suchbegriffe?'},
+                {'name': 'Quellen', 'score': 2, 'max_score': 2, 'feedback': 'Gut.', 'evidence': 'x'}]
+    models.import_feedback_result('J1', {'students': [{
+        'student_id': 'schueler.alex', 'criteria': criteria,
+        'hints': [{'criterion': 'Suchversuch 1', 'text': 'Welche Suchbegriffe?'}]}]})
+    stored = json.loads(_jobs()[0]['criteria_json'])
+    assert [(c['name'], c['score'], c['max_score']) for c in stored] == [
+        ('Suchversuch 1', 1, 2), ('Quellen', 2, 2)]
+    assert 'evidence' not in stored[1]

@@ -847,7 +847,8 @@ def init_db():
                 created_at TEXT NOT NULL,
                 sent_at TEXT,
                 done_at TEXT,
-                seen_at TEXT  -- migrate_094: student opened the task with the hints
+                seen_at TEXT,  -- migrate_094: student opened the task with the hints
+                criteria_json TEXT  -- migrate_095: every criterion with points, for the trial; never shown
             );
             CREATE INDEX IF NOT EXISTS idx_feedback_job_status ON artifact_feedback_job(status);
             CREATE INDEX IF NOT EXISTS idx_feedback_job_topic ON artifact_feedback_job(student_task_id);
@@ -10578,6 +10579,15 @@ def _clean_hints(hints):
     return out[:FEEDBACK_MAX_HINTS]
 
 
+def _clean_criteria(criteria):
+    """The service's per-criterion results of one upload, reduced to what the trial
+    evaluation needs (compare a criterion before/after the hint). Kept for every
+    criterion, met or not; students never see it."""
+    return [{'name': c.get('name'), 'score': c.get('score'), 'max_score': c.get('max_score'),
+             'feedback': c.get('feedback') or '', 'success': c.get('success')}
+            for c in (criteria if isinstance(criteria, list) else []) if isinstance(c, dict)]
+
+
 def import_feedback_result(job_id, payload):
     """Store a feedback result (callback or GET results) for the job with this job_id.
 
@@ -10595,17 +10605,20 @@ def import_feedback_result(job_id, payload):
         error = (entry or {}).get('error') or (
             payload.get('error') if payload.get('status') == 'failed' else None)
         hints = _clean_hints((entry or {}).get('hints'))
+        criteria = _clean_criteria((entry or {}).get('criteria'))
+        criteria_json = json.dumps(criteria, ensure_ascii=False) if criteria else None
         if payload.get('status') == 'failed' or (error and not hints):
             conn.execute(
                 "UPDATE artifact_feedback_job SET status = 'failed', error = ?, model = ?, "
-                "done_at = ? WHERE id = ?",
-                (str(error or 'failed'), payload.get('model'), _feedback_time(), row['id']))
+                "criteria_json = ?, done_at = ? WHERE id = ?",
+                (str(error or 'failed'), payload.get('model'), criteria_json, _feedback_time(),
+                 row['id']))
         else:
             conn.execute(
                 "UPDATE artifact_feedback_job SET status = 'done', hints_json = ?, error = NULL, "
-                "model = ?, done_at = ? WHERE id = ?",
-                (json.dumps(hints, ensure_ascii=False), payload.get('model'), _feedback_time(),
-                 row['id']))
+                "model = ?, criteria_json = ?, done_at = ? WHERE id = ?",
+                (json.dumps(hints, ensure_ascii=False), payload.get('model'), criteria_json,
+                 _feedback_time(), row['id']))
         return row['id']
 
 

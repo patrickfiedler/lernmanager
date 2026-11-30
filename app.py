@@ -1890,6 +1890,9 @@ def admin_klasse_ki_rueckmeldung(klasse_id):
     permissions.require_klasse(klasse_id)
     on = request.form.get('on') == '1'
     models.set_klasse_ki_rueckmeldung(klasse_id, on)
+    # When a class started (or stopped): the trial compares before/after per class.
+    models.log_analytics_event('ki_rueckmeldung_schalter', session.get('admin_id'), 'admin',
+                               {'klasse_id': klasse_id, 'on': on})
     flash(f"Rückmeldung zu Abgaben {'an' if on else 'aus'}.", 'success')
     return redirect(url_for('admin_klasse_detail', klasse_id=klasse_id))
 
