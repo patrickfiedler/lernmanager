@@ -72,13 +72,20 @@ def test_a_heading_may_be_retyped_slightly_differently():
 
 # --- kind: and in: scoping ---
 
-def test_kind_heading_restricts_the_search_to_headings():
-    ok = check_doc({'required_text': [{'text': "Fachraumregeln", 'kind': 'heading'}]})
-    # The same words exist as body text elsewhere, but not as a heading.
-    missing = check_doc({'required_text': [{'text': "Keine Getränke am PC.", 'kind': 'heading'}]})
+def test_a_heading_typed_as_ordinary_text_counts():
+    # No Formatvorlage needed: the line is a list item in DOC.
+    exact = check_doc({'required_text': [{'text': "Keine Getränke am PC.", 'kind': 'heading'}]})
+    typo = check_doc({'required_text': [{'text': "Keine Getränke an PC", 'kind': 'heading'}]})
 
-    assert ok['passed'] is True
-    assert missing['passed'] is False
+    assert exact['passed'] is True
+    assert typo['passed'] is True
+
+
+def test_an_unstyled_line_must_be_close_to_pass_as_a_heading():
+    # 0.74 against "Keine Getränke am PC.": enough for a styled heading, not here.
+    res = check_doc({'required_text': [{'text': "Kein Essen am PC.", 'kind': 'heading'}]})
+
+    assert res['passed'] is False
 
 
 def test_a_heading_rule_is_reported_as_a_section():

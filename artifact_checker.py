@@ -133,6 +133,10 @@ _REGION_LABELS = {
 }
 
 
+# How close an unstyled line must be to count as the wanted heading (typos only).
+PLAIN_HEADING_THRESHOLD = 0.85
+
+
 def _text_rule(entry):
     """Normalize one rule. Accepts a bare string or {text, in, kind}."""
     if isinstance(entry, str) and entry.strip():
@@ -147,7 +151,9 @@ def _scoped_blocks(blocks: list, rule: dict) -> list:
     kind = rule.get('kind')
     if region:
         blocks = [b for b in blocks if b['region'] == region]
-    if kind:
+    # kind: heading does not filter: a heading typed as ordinary text counts
+    # (see _text_present).
+    if kind and kind != 'heading':
         blocks = [b for b in blocks if b['kind'] == kind]
     return blocks
 
@@ -159,12 +165,16 @@ def _text_present(blocks: list, rule: dict, threshold: float) -> bool:
     template placeholder like "______" sits inside a longer line ("Name: ______
     Klasse: ____"), so a whole-line comparison would never see it.
 
-    Fuzzy whole-block matching applies to kind: heading only, where it preserves
-    what required_headings did. It is deliberately not offered for body text:
-    at the default threshold of 0.6, "Kein Essen am PC." scores 0.74 against
-    "Keine Getränke am PC.", so a document holding one Fachraumregel would pass
-    a check for a different one -- exactly the check MBI needs this field for.
-    Headings are few and distinct; body lines are many and similar.
+    Fuzzy whole-block matching applies to kind: heading only. It is deliberately
+    not offered otherwise: at the default threshold of 0.6, "Kein Essen am PC."
+    scores 0.74 against "Keine Getränke am PC.", so a document holding one
+    Fachraumregel would pass a check for a different one -- exactly the check
+    MBI needs this field for. Headings are few and distinct; body lines are many
+    and similar.
+
+    A heading needs no Formatvorlage (Patrick 2026-11-30: students saw
+    "Abschnitt fehlt" with the text on the page). Any line counts; one without a
+    heading style must be closer to the wanted text, for the reason above.
     """
     needle = ' '.join(rule['text'].split()).lower()
     fuzzy = rule.get('kind') == 'heading'
@@ -172,8 +182,11 @@ def _text_present(blocks: list, rule: dict, threshold: float) -> bool:
         text = ' '.join(b['text'].split()).lower()
         if needle in text:
             return True
-        if fuzzy and _fuzzy_match(needle, text) >= threshold:
-            return True
+        if fuzzy:
+            wanted = (threshold if b['kind'] == 'heading'
+                      else max(threshold, PLAIN_HEADING_THRESHOLD))
+            if _fuzzy_match(needle, text) >= wanted:
+                return True
     return False
 
 
