@@ -8,7 +8,12 @@ after 3". The service already sends `criteria` with points (contract
 docs/shared/requests/2026-08-19-mbi-grading-lernmanager-feedback-loop.md); it
 was dropped on import. Students never see it.
 
-One column, NULL = older job or failed grading.
+rubric_version + document_sha256 (from the service's `document` block): criteria
+are matched by name only, so a rubric change between two uploads must be
+visible (compare only same-version pairs, check the rest), and an identical
+re-upload must not count as a revision.
+
+NULL = older job, failed grading, or the service sent no `document`.
 """
 import shutil
 import sqlite3
@@ -23,6 +28,10 @@ from config import DATABASE
 NEW_COLUMNS = [
     ('artifact_feedback_job', 'criteria_json',
      "ALTER TABLE artifact_feedback_job ADD COLUMN criteria_json TEXT"),
+    ('artifact_feedback_job', 'rubric_version',
+     "ALTER TABLE artifact_feedback_job ADD COLUMN rubric_version TEXT"),
+    ('artifact_feedback_job', 'document_sha256',
+     "ALTER TABLE artifact_feedback_job ADD COLUMN document_sha256 TEXT"),
 ]
 
 

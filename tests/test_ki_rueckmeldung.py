@@ -407,8 +407,10 @@ def test_feedback_keeps_every_criterion_for_the_trial(setup, client):
                 {'name': 'Quellen', 'score': 2, 'max_score': 2, 'feedback': 'Gut.', 'evidence': 'x'}]
     models.import_feedback_result('J1', {'students': [{
         'student_id': 'schueler.alex', 'criteria': criteria,
+        'document': {'sha256': 'abc', 'rubric_version': '0123456789abcdef'},
         'hints': [{'criterion': 'Suchversuch 1', 'text': 'Welche Suchbegriffe?'}]}]})
     stored = json.loads(_jobs()[0]['criteria_json'])
     assert [(c['name'], c['score'], c['max_score']) for c in stored] == [
         ('Suchversuch 1', 1, 2), ('Quellen', 2, 2)]
     assert 'evidence' not in stored[1]
+    assert (_jobs()[0]['rubric_version'], _jobs()[0]['document_sha256']) == ('0123456789abcdef', 'abc')

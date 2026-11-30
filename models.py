@@ -848,7 +848,9 @@ def init_db():
                 sent_at TEXT,
                 done_at TEXT,
                 seen_at TEXT,  -- migrate_094: student opened the task with the hints
-                criteria_json TEXT  -- migrate_095: every criterion with points, for the trial; never shown
+                criteria_json TEXT,  -- migrate_095: every criterion with points, for the trial; never shown
+                rubric_version TEXT,  -- migrate_095: which rubric graded it (criteria match by name only)
+                document_sha256 TEXT  -- migrate_095: identical re-upload is no revision
             );
             CREATE INDEX IF NOT EXISTS idx_feedback_job_status ON artifact_feedback_job(status);
             CREATE INDEX IF NOT EXISTS idx_feedback_job_topic ON artifact_feedback_job(student_task_id);
@@ -10607,18 +10609,22 @@ def import_feedback_result(job_id, payload):
         hints = _clean_hints((entry or {}).get('hints'))
         criteria = _clean_criteria((entry or {}).get('criteria'))
         criteria_json = json.dumps(criteria, ensure_ascii=False) if criteria else None
+        doc = (entry or {}).get('document')
+        doc = doc if isinstance(doc, dict) else {}
+        identity = (doc.get('rubric_version'), doc.get('sha256'))
         if payload.get('status') == 'failed' or (error and not hints):
             conn.execute(
                 "UPDATE artifact_feedback_job SET status = 'failed', error = ?, model = ?, "
-                "criteria_json = ?, done_at = ? WHERE id = ?",
-                (str(error or 'failed'), payload.get('model'), criteria_json, _feedback_time(),
-                 row['id']))
+                "criteria_json = ?, rubric_version = ?, document_sha256 = ?, done_at = ? WHERE id = ?",
+                (str(error or 'failed'), payload.get('model'), criteria_json, *identity,
+                 _feedback_time(), row['id']))
         else:
             conn.execute(
                 "UPDATE artifact_feedback_job SET status = 'done', hints_json = ?, error = NULL, "
-                "model = ?, criteria_json = ?, done_at = ? WHERE id = ?",
+                "model = ?, criteria_json = ?, rubric_version = ?, document_sha256 = ?, "
+                "done_at = ? WHERE id = ?",
                 (json.dumps(hints, ensure_ascii=False), payload.get('model'), criteria_json,
-                 _feedback_time(), row['id']))
+                 *identity, _feedback_time(), row['id']))
         return row['id']
 
 
