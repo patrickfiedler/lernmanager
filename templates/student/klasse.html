@@ -329,6 +329,16 @@
                             <a href="{{ mat.pfad }}" target="_blank">{{ label }}</a>
                             {% elif mat_locked %}
                             <span class="material-name-locked text-muted">{{ label }}</span>
+                            {% elif mat.typ == 'galerie' %}
+                            {# Picture gallery: own viewer page, in the split pane (PC) or a new tab (phone) #}
+                            {% set galerie_url = url_for('material_galerie', material_id=mat.id) %}
+                            <button class="material-name-btn"
+                                    data-type="galerie"
+                                    data-url="{{ galerie_url }}"
+                                    data-title="{{ label }}"
+                                    onclick="openSplitPane(this)">{{ label }}</button>
+                            <span class="text-muted" style="font-size: 0.85em; white-space: nowrap;">{{ (mat|galerie_bilder)|length }} Schritte</span>
+                            <a href="{{ galerie_url }}" target="_blank" class="btn-newtab" title="In neuem Tab öffnen">↗</a>
                             {% elif is_pdf or is_image %}
                             {# Viewable files: split pane primary, download secondary #}
                             <button class="material-name-btn"
@@ -1062,7 +1072,7 @@ function openSplitPane(btn) {
     const type = btn.dataset.type;
     const url = type === 'youtube' ? (btn.dataset.embedUrl || btn.dataset.url) : btn.dataset.url;
     const title = btn.dataset.title || 'Material';
-    const icons = { pdf: '📕', image: '🖼️', youtube: '▶️' };
+    const icons = { pdf: '📕', image: '🖼️', youtube: '▶️', galerie: '🖼️' };
 
     const sidebar = document.getElementById('split-pane-sidebar');
     const frame = document.getElementById('split-viewer-frame');
@@ -1086,6 +1096,7 @@ function openSplitPane(btn) {
         frame.src = (type === 'pdf') ? url + '#navpanes=0&pagemode=none' : url;
         frame.style.display = '';
     }
+    frame.dataset.type = type;
 
     sidebar.style.display = '';
     document.body.classList.add('split-pane-active');
@@ -1095,6 +1106,24 @@ function openSplitPane(btn) {
     document.querySelectorAll('.material-name-btn').forEach(function(b) { b.classList.remove('split-active'); });
     btn.classList.add('split-active');
 }
+
+// ←/→ turn the gallery's pictures from anywhere on the page while one is open
+// (Patrick 2026-11-30), so a student does not have to click into the pane first.
+// Typing in a field keeps its arrows, and so does any element that already uses
+// them (progress dots, handleDotKeydown: it calls preventDefault before the key
+// bubbles up here). Keys pressed inside the gallery are handled there.
+document.addEventListener('keydown', function(e) {
+    if (e.defaultPrevented || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+    const frame = document.getElementById('split-viewer-frame');
+    if (!frame || frame.dataset.type !== 'galerie'
+        || document.getElementById('split-pane-sidebar').style.display === 'none') return;
+    const el = document.activeElement;
+    if (el && (el.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName))) return;
+    const win = frame.contentWindow;
+    if (!win || typeof win.galerieBlaettern !== 'function') return;
+    win.galerieBlaettern(e.key === 'ArrowRight' ? 1 : -1);
+    e.preventDefault();
+});
 
 function updateSidebarTop() {
     const nav = document.querySelector('nav');

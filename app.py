@@ -38,7 +38,7 @@ import inline_images
 import key_combos
 import checkpoint_questions
 import grading_window
-from utils import generate_username, generate_password, allowed_file, file_extension, material_pfad, material_filename, content_matches_extension, generate_credentials_pdf, generate_credentials_pdf_grouped, generate_name_username_pdf, generate_student_self_report_pdf, generate_class_report_pdf, generate_student_report_pdf, slugify, format_bytes, is_ip_allowed, is_within_time_window, parse_netzwerk_csv, split_tasks_by_stufe, stufe_sort_key, normalize_markdown_lists
+from utils import generate_username, generate_password, allowed_file, file_extension, material_pfad, material_filename, bundled_files, stored_files, galerie_bilder, content_matches_extension, generate_credentials_pdf, generate_credentials_pdf_grouped, generate_name_username_pdf, generate_student_self_report_pdf, generate_class_report_pdf, generate_student_report_pdf, slugify, format_bytes, is_ip_allowed, is_within_time_window, parse_netzwerk_csv, split_tasks_by_stufe, stufe_sort_key, normalize_markdown_lists
 from import_task import validate_task_structure, check_duplicate, import_task as do_import_task, overwrite_task_from_import, ValidationError, zip_entry_for
 
 app = Flask(__name__)
@@ -224,6 +224,10 @@ def aufgabe_titel_filter(beschreibung, fallback_length=80):
 def material_filename_filter(pfad):
     """Bare filename from a stored material pfad (which carries the topic folder)."""
     return material_filename(pfad)
+
+
+# Gallery pictures of a material row, [] for anything else -- same helper as the routes.
+app.template_filter('galerie_bilder')(galerie_bilder)
 
 
 @app.template_filter('json_lines')
@@ -2681,13 +2685,13 @@ def admin_thema_export_zip(task_id):
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as zf:
         zf.writestr('task.json', json_bytes)
-        for mat in task_data.get('materials', []):
-            if mat['typ'] == 'datei':
-                filepath = os.path.join(config.UPLOAD_FOLDER, mat['pfad'])
+        for mat in models.get_materials(task_id):
+            for pfad in stored_files(mat):
+                filepath = os.path.join(config.UPLOAD_FOLDER, pfad)
                 if os.path.isfile(filepath):
                     # Storage is namespaced per topic, the ZIP is not: entries are
                     # bare filenames, so a re-import lands them in its own folder.
-                    zf.write(filepath, material_filename(mat['pfad']))
+                    zf.write(filepath, material_filename(pfad))
 
     buf.seek(0)
     safe_name = slugify(task_data['name'])
@@ -2743,18 +2747,17 @@ def _extract_import_zip_files(tmp_id, imported_targets):
             upload_dir = os.path.abspath(config.UPLOAD_FOLDER)
             for task_id, task_data in imported_targets:
                 unit_slug = (models.get_task(task_id) or {}).get('unit_slug')
-                for mat in task_data.get('materials', []):
+                for name in (n for mat in task_data.get('materials', []) for n in bundled_files(mat)):
                     # Zip folder = slug in the JSON (what MBI packed); disk folder
                     # = slug of the topic that received it (may differ on overwrite).
-                    entry = (zip_entry_for(zip_names, mat.get('pfad'), task_data.get('unit_slug'))
-                             if mat.get('typ') == 'datei' else None)
+                    entry = zip_entry_for(zip_names, name, task_data.get('unit_slug'))
                     if entry:
                         # Second line of defence behind validate_task_structure:
                         # nothing reaches UPLOAD_FOLDER that download_material
                         # would not serve safely.
-                        if not allowed_file(mat['pfad']):
+                        if not allowed_file(name):
                             continue
-                        pfad = material_pfad(task_id, mat['pfad'], unit_slug)
+                        pfad = material_pfad(task_id, name, unit_slug)
                         if not pfad:
                             continue
                         dest = os.path.abspath(os.path.join(upload_dir, pfad))
@@ -2766,7 +2769,7 @@ def _extract_import_zip_files(tmp_id, imported_targets):
                         os.makedirs(os.path.dirname(dest), exist_ok=True)
                         with zf.open(entry) as src, open(dest, 'wb') as dst:
                             dst.write(src.read())
-                        extracted.append(mat['pfad'])
+                        extracted.append(name)
     finally:
         try:
             os.remove(tmp_path)
@@ -2775,7 +2778,7 @@ def _extract_import_zip_files(tmp_id, imported_targets):
     return extracted
 
 
-def _build_topic_preview(task_data, bundled_files=None):
+def _build_topic_preview(task_data, zip_entries=None):
     """Build a preview dict for one topic from import JSON."""
     task = task_data['task']
     subtasks = task.get('subtasks', [])
@@ -2785,7 +2788,7 @@ def _build_topic_preview(task_data, bundled_files=None):
         if p in path_counts:
             path_counts[p] += 1
     existing_id = check_duplicate(task_data)
-    file_mat_count = sum(1 for m in task.get('materials', []) if m.get('typ') == 'datei')
+    file_mat_count = sum(len(bundled_files(m)) for m in task.get('materials', []))
     return {
         'name': task['name'],
         'fach': task['fach'],
@@ -2796,7 +2799,7 @@ def _build_topic_preview(task_data, bundled_files=None):
         'path_counts': path_counts,
         'material_count': len(task.get('materials', [])),
         'file_material_count': file_mat_count,
-        'bundled_files': bundled_files,
+        'bundled_files': zip_entries,
         'topic_quiz_count': len(task['quiz']['questions']) if task.get('quiz') else 0,
         'subtask_quiz_count': sum(1 for s in subtasks if s.get('quiz')),
         'is_duplicate': existing_id is not None,
@@ -2874,11 +2877,11 @@ def admin_themen_import():
         if bundled_filenames is not None and task_list and not errors:
             bundled_set = set(bundled_filenames)
             missing = [
-                mat['pfad']
+                name
                 for td in task_list
                 for mat in td['task'].get('materials', [])
-                if mat.get('typ') == 'datei'
-                and not zip_entry_for(bundled_set, mat.get('pfad'), td['task'].get('unit_slug'))
+                for name in bundled_files(mat)
+                if not zip_entry_for(bundled_set, name, td['task'].get('unit_slug'))
             ]
             if missing:
                 errors.append(f"Fehlende Dateien im ZIP: {', '.join(missing)}")
@@ -2889,20 +2892,19 @@ def admin_themen_import():
             if not missing:
                 with zipfile.ZipFile(io.BytesIO(file_bytes)) as zf:
                     for td in task_list:
-                        for mat in td['task'].get('materials', []):
-                            if mat.get('typ') != 'datei':
-                                continue
+                        for name in (n for mat in td['task'].get('materials', [])
+                                     for n in bundled_files(mat)):
                             ok, sniffed = content_matches_extension(
-                                mat['pfad'],
-                                zf.read(zip_entry_for(bundled_set, mat['pfad'],
+                                name,
+                                zf.read(zip_entry_for(bundled_set, name,
                                                       td['task'].get('unit_slug')))
                             )
                             if not ok:
                                 errors.append(
-                                    f"'{mat['pfad']}' ist in Wirklichkeit eine "
+                                    f"'{name}' ist in Wirklichkeit eine "
                                     f"{sniffed.upper()}-Datei."
                                     if sniffed else
-                                    f"'{mat['pfad']}' ist keine gültige Datei dieses Typs."
+                                    f"'{name}' ist keine gültige Datei dieses Typs."
                                 )
 
         if errors:
@@ -2912,7 +2914,7 @@ def admin_themen_import():
             zip_tmp_id = _save_import_zip(file_bytes)
 
         # Build preview for each topic
-        topics_preview = [_build_topic_preview(td, bundled_files=bundled_filenames) for td in task_list]
+        topics_preview = [_build_topic_preview(td, zip_entries=bundled_filenames) for td in task_list]
         warnings = list(soft_warnings)  # start with gate/soft warnings from validation
         for tp in topics_preview:
             if tp['is_duplicate']:
@@ -2991,10 +2993,10 @@ def admin_themen_import():
 
         if zip_tmp_id:
             expected_files = [
-                mat['pfad']
+                name
                 for _tid, t in import_targets
                 for mat in t.get('materials', [])
-                if mat.get('typ') == 'datei' and mat.get('pfad')
+                for name in bundled_files(mat)
             ]
             tmp_path = os.path.join(_IMPORT_TMP_DIR, f'{zip_tmp_id}.zip')
             if not os.path.isfile(tmp_path):
@@ -3294,9 +3296,9 @@ def admin_material_loeschen(material_id):
         # Delete from database
         models.delete_material(material_id)
 
-        # If it's a file (not a link), try to delete the physical file
-        if material and material['typ'] == 'datei':
-            filepath = os.path.join(app.config['UPLOAD_FOLDER'], material['pfad'])
+        # Files (one for 'datei', several for 'galerie'): delete from disk too
+        for pfad in stored_files(material) if material else []:
+            filepath = os.path.join(app.config['UPLOAD_FOLDER'], pfad)
             if os.path.exists(filepath):
                 try:
                     os.remove(filepath)
@@ -3327,7 +3329,7 @@ def admin_material_umbenennen(material_id):
 @admin_required
 def admin_material_schulnetz(material_id):
     material = models.get_material(material_id)
-    if not material or material['typ'] != 'datei':
+    if not material or material['typ'] not in ('datei', 'galerie'):
         return jsonify({'error': 'Nur Dateien können auf Schulnetzwerk beschränkt werden.'}), 400
     data = request.get_json()
     models.update_material_school_only(material_id, bool(data.get('school_only')))
@@ -3359,88 +3361,112 @@ def admin_material_zuordnung(task_id):
     return redirect(url_for('admin_thema_detail', task_id=task_id))
 
 
-@app.route('/material/<int:material_id>/download')
-def download_material(material_id):
-    """Authenticated file download - requires login as admin or student."""
-    # Check if user is logged in (admin or student)
+def _viewable_material(material_id, typ):
+    """(material, None) if the viewer may open this material, else (None, response).
+
+    One gate for files and gallery pictures: logged in as admin or student,
+    the material exists with this typ, and a school_only material is opened
+    from the school network."""
     if 'admin_id' not in session and 'student_id' not in session:
         flash('Bitte melden Sie sich an.', 'warning')
-        return redirect(url_for('login'))
-
+        return None, redirect(url_for('login'))
     material = models.get_material(material_id)
-    if not material:
+    if not material or material['typ'] != typ:
         abort(404)
-
-    # Only serve files, not links
-    if material['typ'] != 'datei':
-        abort(404)
-
     # School-network-only materials (e.g. Lehrbuch scans): gate by IP range
     if material['school_only']:
         ip_ranges = models.get_setting('network_gate_ip_ranges', '')
         if not is_ip_allowed(_get_client_ip(), ip_ranges):
             abort(403)
+    return material, None
 
-    # Verify file exists before serving
-    filepath = os.path.join(config.UPLOAD_FOLDER, material['pfad'])
+
+def _send_upload(pfad):
+    """Serve a stored file. Only formats a browser is meant to display are
+    served inline. Anything else is handed over as a download, so a file type
+    we never render cannot become a page on our own origin. The whitelist
+    decides what may be *stored*; this decides what may be *shown*."""
+    filepath = os.path.join(config.UPLOAD_FOLDER, pfad)
     if not os.path.exists(filepath):
         app.logger.error(f'File not found: {filepath}')
-        flash('Datei nicht gefunden.', 'danger')
         abort(404)
-
+    inline = file_extension(pfad) in config.INLINE_EXTENSIONS
     try:
-        # Log file download -- not for images embedded in a text, which the
-        # browser fetches on every page view without the student choosing to.
-        user_id = session.get('admin_id') or session.get('student_id')
-        user_type = 'admin' if 'admin_id' in session else 'student'
-        if not request.args.get('eingebettet'):
-            models.log_analytics_event(
-                event_type='file_download',
-                user_id=user_id,
-                user_type=user_type,
-                metadata={
-                    'material_id': material_id,
-                    'filename': material_filename(material['pfad']),
-                    'typ': material['typ']
-                }
-            )
-
-        # Only formats a browser is meant to display are served inline. Anything
-        # else is handed over as a download, so a file type we never render
-        # cannot become a page on our own origin. The whitelist decides what may
-        # be stored; this decides what may be *shown* -- two different questions.
-        inline = file_extension(material['pfad']) in config.INLINE_EXTENSIONS
-
         # In production, let nginx serve the file directly (X-Accel-Redirect)
         # This frees the Python thread immediately instead of streaming bytes
         if not app.debug and request.headers.get('X-Forwarded-For'):
             import mimetypes
-            content_type = mimetypes.guess_type(material['pfad'])[0] or 'application/octet-stream'
             response = Response('')
-            response.headers['X-Accel-Redirect'] = f'/protected-files/{material["pfad"]}'
-            response.headers['Content-Type'] = content_type
+            response.headers['X-Accel-Redirect'] = f'/protected-files/{pfad}'
+            response.headers['Content-Type'] = mimetypes.guess_type(pfad)[0] or 'application/octet-stream'
             if not inline:
                 # The stored pfad carries the topic folder; the student gets the
                 # plain filename, not "kl6_startklar/01_Vorlage.docx".
                 response.headers['Content-Disposition'] = (
-                    f'attachment; filename="{material_filename(material["pfad"])}"'
+                    f'attachment; filename="{material_filename(pfad)}"'
                 )
             return response
 
         # Development fallback: serve directly through Flask
-        return send_from_directory(
-            config.UPLOAD_FOLDER,
-            material['pfad'],
-            as_attachment=not inline
-        )
+        return send_from_directory(config.UPLOAD_FOLDER, pfad, as_attachment=not inline)
     except PermissionError as e:
         app.logger.error(f'Download permission error: {e}')
-        flash('Fehler: Keine Berechtigung zum Lesen der Datei.', 'danger')
         abort(403)
-    except Exception as e:
-        app.logger.error(f'Download error: {e}')
-        flash('Fehler beim Laden der Datei.', 'danger')
-        abort(500)
+
+
+@app.route('/material/<int:material_id>/download')
+def download_material(material_id):
+    """Authenticated file download - requires login as admin or student."""
+    material, denied = _viewable_material(material_id, 'datei')
+    if denied:
+        return denied
+    # Log file download -- not for images embedded in a text, which the
+    # browser fetches on every page view without the student choosing to.
+    if not request.args.get('eingebettet'):
+        user_id = session.get('admin_id') or session.get('student_id')
+        user_type = 'admin' if 'admin_id' in session else 'student'
+        models.log_analytics_event(
+            event_type='file_download',
+            user_id=user_id,
+            user_type=user_type,
+            metadata={
+                'material_id': material_id,
+                'filename': material_filename(material['pfad']),
+                'typ': material['typ']
+            }
+        )
+    return _send_upload(material['pfad'])
+
+
+@app.route('/material/<int:material_id>/galerie')
+def material_galerie(material_id):
+    """A gallery as a page of its own: loaded into the split pane on a PC,
+    opened in a new tab on a phone. One viewer for both."""
+    material, denied = _viewable_material(material_id, 'galerie')
+    if denied:
+        return denied
+    bilder = galerie_bilder(material)
+    user_id = session.get('admin_id') or session.get('student_id')
+    models.log_analytics_event(
+        event_type='galerie_open',
+        user_id=user_id,
+        user_type='admin' if 'admin_id' in session else 'student',
+        metadata={'material_id': material_id, 'bilder': len(bilder)}
+    )
+    return render_template('galerie.html', material=material, bilder=bilder)
+
+
+@app.route('/material/<int:material_id>/bild/<int:nummer>')
+def material_galerie_bild(material_id, nummer):
+    """Picture `nummer` (1-based) of a gallery. Not logged: the viewer fetches
+    every picture as the student turns the pages."""
+    material, denied = _viewable_material(material_id, 'galerie')
+    if denied:
+        return denied
+    bilder = galerie_bilder(material)
+    if not 1 <= nummer <= len(bilder):
+        abort(404)
+    return _send_upload(bilder[nummer - 1]['pfad'])
 
 
 # ============ Admin: Password Change ============

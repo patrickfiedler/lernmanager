@@ -257,6 +257,10 @@
                 {% if mat.typ == 'link' %}
                 <span class="material-icon">🔗</span>
                 <a class="mat-label" href="{{ mat.pfad }}" target="_blank">{{ mat.beschreibung or mat.pfad }}</a>
+                {% elif mat.typ == 'galerie' %}
+                <span class="material-icon">🖼️</span>
+                <a class="mat-label" href="{{ url_for('material_galerie', material_id=mat.id) }}" target="_blank">{{ mat.beschreibung or 'Bildanleitung' }}</a>
+                <small class="text-muted">{{ (mat|galerie_bilder)|length }} Bilder</small>
                 {% else %}
                 <span class="material-icon">📄</span>
                 <a class="mat-label" href="{{ url_for('download_material', material_id=mat.id) }}" target="_blank">{{ mat.beschreibung or mat.pfad|material_filename }}</a>
@@ -267,7 +271,7 @@
                 {% if mat.klassen %}
                 <small class="badge" title="Schüler anderer Klassen sehen dieses Material nicht (per Import gesetzt)">nur: {{ mat.klassen|join(', ') }}</small>
                 {% endif %}
-                {% if mat.typ == 'datei' %}
+                {% if mat.typ in ('datei', 'galerie') %}
                 <button class="btn btn-sm mat-schulnetz" data-mat-id="{{ mat.id }}" data-school-only="{{ 1 if mat.school_only else 0 }}"
                         onclick="toggleMaterialSchulnetz({{ mat.id }})"
                         title="{{ 'Nur im Schulnetzwerk abrufbar (klicken zum Aufheben)' if mat.school_only else 'Überall verfügbar (klicken zum Beschränken auf Schulnetzwerk)' }}">{{ '🔒' if mat.school_only else '🔓' }}</button>
@@ -309,7 +313,7 @@
                     {% set is_all = (assigned | length) == 0 %}
                     <tr>
                         <td>
-                            {% if mat.typ == 'link' %}🔗{% else %}📄{% endif %}
+                            {% if mat.typ == 'link' %}🔗{% elif mat.typ == 'galerie' %}🖼️{% else %}📄{% endif %}
                             {{ mat.beschreibung or (mat.pfad|material_filename if mat.typ == 'datei' else mat.pfad) }}
                         </td>
                         {% for st in subtasks %}

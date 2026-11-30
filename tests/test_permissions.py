@@ -24,6 +24,7 @@ MANUAL_CHECK = {
     'index',                      # redirect only
     'login',
     'download_material',          # topic material: every logged-in user
+    'material_galerie',           # same gate as download_material (_viewable_material)
     'download_student_artifact',  # permissions.can_see_student
     'vorschau_beenden',           # only drops the preview keys from the session
 }

@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import re
 import random
@@ -152,6 +153,36 @@ def is_reserved_material_folder(name):
 def material_filename(pfad):
     """The filename a student sees, from a stored pfad. Tolerates legacy flat pfade."""
     return os.path.basename((pfad or '').replace('\\', '/'))
+
+
+# A gallery (typ 'galerie') is one material made of several image files.
+# These two helpers are the single answer to "which files does this material
+# own?", so copy, export, check and delete code never asks for the typ itself.
+GALERIE_EXTENSIONS = {'png', 'jpg', 'jpeg', 'gif'}
+
+
+def bundled_files(mat):
+    """Bare filenames an import-JSON material brings in the zip."""
+    if mat.get('typ') == 'datei' and mat.get('pfad'):
+        return [mat['pfad']]
+    if mat.get('typ') == 'galerie':
+        return [b['pfad'] for b in mat.get('bilder') or []
+                if isinstance(b, dict) and b.get('pfad')]
+    return []
+
+
+def galerie_bilder(row):
+    """[{pfad, text}] of a stored gallery row, [] for anything else."""
+    if row.get('typ') != 'galerie' or not row.get('bilder_json'):
+        return []
+    return json.loads(row['bilder_json'])
+
+
+def stored_files(row):
+    """Stored pfade (relative to UPLOAD_FOLDER) a material row owns on disk."""
+    if row.get('typ') == 'datei':
+        return [row['pfad']]
+    return [b['pfad'] for b in galerie_bilder(row)]
 
 
 def parse_stufen(stufe):

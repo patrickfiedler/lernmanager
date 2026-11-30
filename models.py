@@ -14,7 +14,7 @@ import urllib.request
 import urllib.error
 from werkzeug.security import generate_password_hash, check_password_hash
 import config
-from utils import material_filename
+from utils import material_filename, stored_files, galerie_bilder
 
 # Terminology mapping (UI German → Database English):
 #   Thema (topic)       → task table
@@ -306,7 +306,7 @@ def init_db():
             CREATE TABLE IF NOT EXISTS material (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 task_id INTEGER NOT NULL,
-                typ TEXT NOT NULL,  -- 'link' or 'datei'
+                typ TEXT NOT NULL,  -- 'link', 'datei' or 'galerie'
                 pfad TEXT NOT NULL,  -- URL or file path
                 beschreibung TEXT,
                 attribution TEXT,  -- photographer/source credit
@@ -314,6 +314,7 @@ def init_db():
                 label TEXT,  -- migrate_063: short name ("Bild A") that replaces {key.N} placeholders
                 klasse_ids TEXT,  -- migrate_076: JSON list of klasse ids that see it, NULL = all
                 placeholders_json TEXT,  -- migrate_092: template texts to replace, e.g. ["[Dein Name]"]
+                bilder_json TEXT,  -- migrate_096: galerie only, [{"pfad", "text"}] in display order; pfad = first picture
                 FOREIGN KEY (task_id) REFERENCES task(id) ON DELETE CASCADE
             );
 
@@ -2499,17 +2500,12 @@ def delete_task(task_id):
         conn.execute("DELETE FROM grading_result WHERE task_id = ?", (task_id,))
         conn.execute("DELETE FROM grading_run WHERE task_id = ?", (task_id,))
 
-        material_pfade = [r['pfad'] for r in conn.execute(
-            "SELECT pfad FROM material WHERE task_id = ? AND typ = 'datei'", (task_id,)
-        ).fetchall()]
+        material_pfade = topic_material_files(conn, task_id)
 
         conn.execute("DELETE FROM task WHERE id = ?", (task_id,))  # cascades subtask/material/student_task
 
         material_pfade_to_unlink = [
-            pfad for pfad in material_pfade
-            if conn.execute(
-                "SELECT 1 FROM material WHERE pfad = ? AND typ = 'datei'", (pfad,)
-            ).fetchone() is None
+            pfad for pfad in material_pfade if not material_file_in_use(conn, pfad)
         ]
 
     return student_artifact_disk_filenames, material_pfade_to_unlink
@@ -2970,6 +2966,11 @@ def export_task_to_dict(task_id):
                 'beschreibung': material['beschreibung'],
                 'attribution': material.get('attribution')
             }
+            if material['typ'] == 'galerie':
+                # The JSON format has no pfad for a gallery, only its pictures.
+                del mat_data['pfad']
+                mat_data['bilder'] = [{'pfad': material_filename(b['pfad']), 'text': b.get('text', '')}
+                                      for b in galerie_bilder(material)]
             if material.get('label'):
                 mat_data['label'] = material['label']
             if material['klassen']:
@@ -3725,6 +3726,26 @@ def get_external_link_domains():
     return result
 
 
+def topic_material_files(conn, task_id):
+    """Stored pfade of every file material and gallery picture of a topic."""
+    rows = conn.execute(
+        "SELECT typ, pfad, bilder_json FROM material WHERE task_id = ?", (task_id,)
+    ).fetchall()
+    return [p for r in rows for p in stored_files(dict(r))]
+
+
+def material_file_in_use(conn, pfad):
+    """True if any material row still points at this stored file -- as a
+    'datei' pfad or as a picture inside a gallery's bilder_json. The gallery
+    check looks for the JSON-quoted pfad, written the way create_material
+    writes it (ensure_ascii=False)."""
+    return conn.execute(
+        "SELECT 1 FROM material WHERE (typ = 'datei' AND pfad = ?) "
+        "OR (typ = 'galerie' AND instr(bilder_json, ?) > 0)",
+        (pfad, json.dumps(pfad, ensure_ascii=False))
+    ).fetchone() is not None
+
+
 def get_material(material_id):
     """Get a single material by ID."""
     with db_session() as conn:
@@ -3736,16 +3757,18 @@ def get_material(material_id):
 
 
 def create_material(task_id, typ, pfad, beschreibung='', attribution=None, school_only=False, label=None,
-                    klasse_ids=None, placeholders=None):
+                    klasse_ids=None, placeholders=None, bilder=None):
     """Create a material. klasse_ids: classes that see it, None/[] = all.
-    placeholders: template texts a student must replace (artifact gate hint)."""
+    placeholders: template texts a student must replace (artifact gate hint).
+    bilder: galerie only, [{pfad, text}] with stored pfade."""
     with db_session() as conn:
         cursor = conn.execute(
             "INSERT INTO material (task_id, typ, pfad, beschreibung, attribution, school_only, label, klasse_ids, "
-            "placeholders_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "placeholders_json, bilder_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (task_id, typ, pfad, beschreibung, attribution, 1 if school_only else 0, label or None,
              json.dumps(sorted(klasse_ids)) if klasse_ids else None,
-             json.dumps(placeholders, ensure_ascii=False) if placeholders else None)
+             json.dumps(placeholders, ensure_ascii=False) if placeholders else None,
+             json.dumps(bilder, ensure_ascii=False) if bilder else None)
         )
         return cursor.lastrowid
 

@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ material.beschreibung or 'Bildanleitung' }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+    {# A page of its own, not a base.html child: it lives in the split-pane iframe
+       (PC) or a new tab (phone), and a nav bar would eat the little room there is. #}
+    <style>
+        html, body { height: 100%; margin: 0; background: #fff; }
+        .galerie { display: flex; flex-direction: column; height: 100%; }
+        .galerie-bild { flex: 1; min-height: 0; display: flex; align-items: center;
+                        justify-content: center; background: var(--gray-100); }
+        .galerie-bild img { max-width: 100%; max-height: 100%; object-fit: contain; }
+        .galerie-text { padding: 0.75rem 1rem 0; font-size: 1.15rem; min-height: 1.5em; }
+        .galerie-text p { margin: 0; }
+        .galerie-nav { display: flex; align-items: center; justify-content: space-between;
+                       gap: 0.5rem; padding: 0.75rem 1rem; }
+        .galerie-nav button { font: inherit; font-size: 1.05rem; padding: 0.5rem 1.1rem;
+                              border-radius: var(--box-radius); border: 2px solid var(--primary);
+                              background: #fff; color: var(--primary); cursor: pointer; }
+        .galerie-nav button.weiter { background: var(--primary); color: #fff; }
+        .galerie-nav button:disabled { opacity: 0.35; cursor: default; }
+        .galerie-zaehler { font-weight: 600; white-space: nowrap; }
+    </style>
+</head>
+<body>
+<div class="galerie">
+    <div class="galerie-bild">
+        <img id="galerie-img" src="{{ url_for('material_galerie_bild', material_id=material.id, nummer=1) }}"
+             alt="Schritt 1">
+    </div>
+    {% for bild in bilder %}
+    <div class="galerie-text" data-schritt="{{ loop.index }}"{% if not loop.first %} hidden{% endif %}>
+        {{ bild.text|markdown if bild.text else '' }}
+    </div>
+    {% endfor %}
+    <div class="galerie-nav">
+        <button type="button" id="galerie-zurueck" onclick="galerieBlaettern(-1)">← Zurück</button>
+        <span class="galerie-zaehler" id="galerie-zaehler" aria-live="polite">Schritt 1 von {{ bilder|length }}</span>
+        <button type="button" id="galerie-weiter" class="weiter" onclick="galerieBlaettern(1)">Weiter →</button>
+    </div>
+</div>
+<script>
+(function() {
+    const anzahl = {{ bilder|length }};
+    const bildUrl = n => "{{ url_for('material_galerie_bild', material_id=material.id, nummer=0) }}".replace(/0$/, n);
+    const img = document.getElementById('galerie-img');
+    let schritt = 1;
+
+    // Called from here and from the topic page (same origin): the arrow keys
+    // there, and later the step-by-step view ("show picture N with step N").
+    window.galerieZeige = function(n) {
+        schritt = Math.min(Math.max(1, n), anzahl);
+        img.src = bildUrl(schritt);
+        img.alt = 'Schritt ' + schritt;
+        document.querySelectorAll('.galerie-text').forEach(el => {
+            el.hidden = Number(el.dataset.schritt) !== schritt;
+        });
+        document.getElementById('galerie-zaehler').textContent = 'Schritt ' + schritt + ' von ' + anzahl;
+        document.getElementById('galerie-zurueck').disabled = schritt === 1;
+        document.getElementById('galerie-weiter').disabled = schritt === anzahl;
+        // Load the next picture ahead, so "Weiter" shows it at once.
+        if (schritt < anzahl) new Image().src = bildUrl(schritt + 1);
+    };
+    window.galerieBlaettern = delta => window.galerieZeige(schritt + delta);
+
+    document.addEventListener('keydown', e => {
+        if (e.key === 'ArrowRight') { galerieBlaettern(1); e.preventDefault(); }
+        if (e.key === 'ArrowLeft') { galerieBlaettern(-1); e.preventDefault(); }
+    });
+    galerieZeige(1);
+})();
+</script>
+</body>
+</html>

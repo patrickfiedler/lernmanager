@@ -22,7 +22,8 @@ import artifact_checker
 import config
 import inline_images
 import models
-from utils import allowed_file, material_filename, material_pfad, is_reserved_material_folder
+from utils import (allowed_file, material_filename, material_pfad, is_reserved_material_folder,
+                   bundled_files, file_extension, GALERIE_EXTENSIONS)
 
 
 class ValidationError(Exception):
@@ -92,18 +93,17 @@ def extract_zip_materials(zip_path, task_data, task_id=None, unit_slug=None, dry
     task = task_data.get('task', {})
     with zipfile.ZipFile(zip_path) as zf:
         zip_names = set(zf.namelist())
-        for mat in task.get('materials', []):
-            entry = (zip_entry_for(zip_names, mat.get('pfad'), task.get('unit_slug'))
-                     if mat.get('typ') == 'datei' else None)
+        for name in (n for mat in task.get('materials', []) for n in bundled_files(mat)):
+            entry = zip_entry_for(zip_names, name, task.get('unit_slug'))
             if entry:
                 # Second line of defence behind validate_task_structure: nothing
                 # reaches UPLOAD_FOLDER that the download route would not serve safely.
-                if not allowed_file(mat['pfad']):
+                if not allowed_file(name):
                     continue
                 if dry_run:
-                    extracted.append(mat['pfad'])
+                    extracted.append(name)
                     continue
-                pfad = material_pfad(task_id, mat['pfad'], unit_slug)
+                pfad = material_pfad(task_id, name, unit_slug)
                 if not pfad:
                     continue
                 # Zip entry names aren't restricted by the format -- a crafted
@@ -114,7 +114,7 @@ def extract_zip_materials(zip_path, task_data, task_id=None, unit_slug=None, dry
                     continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(zf.read(entry))
-                extracted.append(mat['pfad'])
+                extracted.append(name)
     return extracted
 
 
@@ -550,9 +550,12 @@ def validate_task_structure(data, warnings=None):
                     errors.append(f"Material {i+1} must be an object")
                 elif 'typ' not in mat:
                     errors.append(f"Material {i+1} missing 'typ'")
-                elif mat['typ'] not in ['link', 'datei']:
-                    errors.append(f"Material {i+1} has invalid typ '{mat['typ']}'. Must be 'link' or 'datei'")
-                if 'pfad' not in mat or not mat['pfad']:
+                elif mat['typ'] not in ['link', 'datei', 'galerie']:
+                    errors.append(f"Material {i+1} has invalid typ '{mat['typ']}'. "
+                                  f"Must be 'link', 'datei' or 'galerie'")
+                if isinstance(mat, dict) and mat.get('typ') == 'galerie':
+                    errors.extend(_galerie_errors(mat, f"Material {i+1}"))
+                elif 'pfad' not in mat or not mat['pfad']:
                     errors.append(f"Material {i+1} missing 'pfad'")
                 elif mat.get('typ') == 'datei' and not allowed_file(mat['pfad']):
                     # The ZIP import writes these straight into UPLOAD_FOLDER and
@@ -565,6 +568,7 @@ def validate_task_structure(data, warnings=None):
                         f"Erlaubt: {', '.join(sorted(config.ALLOWED_EXTENSIONS))}"
                     )
 
+    errors.extend(_duplicate_file_errors(task))
     errors.extend(_inline_image_errors(task))
     _validate_material_variants(task, errors)
     _validate_material_klassen(task, errors)
@@ -578,6 +582,40 @@ def validate_task_structure(data, warnings=None):
         raise ValidationError("\n".join(errors))
 
     return True
+
+
+def _galerie_errors(mat, where):
+    """A gallery needs a non-empty `bilder` list of {pfad, text?}, images only."""
+    bilder = mat.get('bilder')
+    if not isinstance(bilder, list) or not bilder:
+        return [f"{where} (galerie): 'bilder' muss eine nicht-leere Liste sein"]
+    errors = []
+    for n, bild in enumerate(bilder, 1):
+        label = f"{where}, Bild {n}"
+        if not isinstance(bild, dict) or not isinstance(bild.get('pfad'), str) or not bild['pfad']:
+            errors.append(f"{label}: braucht 'pfad' (Dateiname im ZIP)")
+            continue
+        # Images only: a pdf is allowed as a material but would not show as a picture.
+        if file_extension(bild['pfad']) not in GALERIE_EXTENSIONS:
+            errors.append(f"{label} ('{bild['pfad']}'): nur Bilder erlaubt "
+                          f"({', '.join(sorted(GALERIE_EXTENSIONS))})")
+        if not isinstance(bild.get('text', ''), str):
+            errors.append(f"{label}: 'text' muss Text sein")
+    return errors
+
+
+def _duplicate_file_errors(task):
+    """Zip entries are bare filenames, so within one topic two materials (or two
+    gallery pictures) must not share a name -- one would overwrite the other."""
+    seen, errors = set(), []
+    for mat in task.get('materials') or []:
+        if not isinstance(mat, dict):
+            continue
+        for name in bundled_files(mat):
+            if name in seen:
+                errors.append(f"Datei '{name}' kommt mehrfach vor -- Namen müssen im Thema eindeutig sein")
+            seen.add(name)
+    return errors
 
 
 def _resolve_klassen(names):
@@ -908,7 +946,15 @@ def _create_materials(task_id, materials_data, subtask_id_by_position):
     """
     task = models.get_task(task_id) or {}
     for mat in materials_data:
-        pfad = mat['pfad']
+        bilder = None
+        if mat.get('typ') == 'galerie':
+            bilder = [{'pfad': material_pfad(task_id, b['pfad'], task.get('unit_slug')),
+                       'text': b.get('text') or ''} for b in mat['bilder']]
+            if not all(b['pfad'] for b in bilder):
+                continue
+            pfad = bilder[0]['pfad']
+        else:
+            pfad = mat['pfad']
         if mat.get('typ') == 'datei':
             pfad = material_pfad(task_id, pfad, task.get('unit_slug'))
             if not pfad:
@@ -923,6 +969,7 @@ def _create_materials(task_id, materials_data, subtask_id_by_position):
             mat.get('label'),
             _resolve_klassen(mat['klassen'])[0] if mat.get('klassen') else None,
             _placeholders(mat.get('placeholders')),
+            bilder,
         )
         if mat.get('subtask_indices'):
             assigned_ids = [
@@ -1037,9 +1084,7 @@ def _replace_materials(task_id, materials_data, subtask_id_by_position):
     """
     from models import db_session
     with db_session() as conn:
-        old_pfade = [r['pfad'] for r in conn.execute(
-            "SELECT pfad FROM material WHERE task_id = ? AND typ = 'datei'", (task_id,)
-        ).fetchall()]
+        old_pfade = models.topic_material_files(conn, task_id)
         # Delete old material assignments, then old materials
         conn.execute("""
             DELETE FROM material_subtask
@@ -1080,9 +1125,7 @@ def _prune_orphaned_files(pfade):
                 continue
             if is_reserved_material_folder(pfad.split('/', 1)[0]):
                 continue
-            if conn.execute(
-                "SELECT 1 FROM material WHERE pfad = ? AND typ = 'datei'", (pfad,)
-            ).fetchone():
+            if models.material_file_in_use(conn, pfad):
                 continue
             try:
                 dest = (upload_root / pfad).resolve()
@@ -1256,10 +1299,10 @@ Examples:
             bundled_set = set(bundled)
             task = data.get('task', {})
             missing = [
-                mat['pfad']
+                name
                 for mat in task.get('materials', [])
-                if mat.get('typ') == 'datei'
-                and not zip_entry_for(bundled_set, mat.get('pfad'), task.get('unit_slug'))
+                for name in bundled_files(mat)
+                if not zip_entry_for(bundled_set, name, task.get('unit_slug'))
             ]
             if missing:
                 print(f"Error: Fehlende Dateien im ZIP: {', '.join(missing)}", file=sys.stderr)
