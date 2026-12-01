@@ -1,4 +1,4 @@
-"""task.imported_at: set by import and overwrite, shown on /admin/themen."""
+"""Admin topic pages: imported_at on /admin/themen, editor links to the teacher view."""
 import import_task
 import models
 
@@ -24,3 +24,9 @@ def test_import_and_overwrite_stamp_imported_at(as_admin):
     html = as_admin.get('/admin/themen').get_data(as_text=True)
     assert 'Importiert am' in html
     assert '30.11.2026' in html
+
+
+def test_editor_links_to_teacher_view(as_admin):
+    tid = import_task.import_task(_topic(), warnings=[])
+    html = as_admin.get(f'/admin/thema/{tid}').get_data(as_text=True)
+    assert f'/admin/thema/{tid}/drucken' in html
