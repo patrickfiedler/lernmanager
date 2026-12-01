@@ -918,6 +918,7 @@ def import_task(task_data, dry_run=False, warnings=None):
     models.set_task_material_variants(task_id, task.get('material_variants') or [])
     models.set_task_seilbahn_of(task_id, task.get('seilbahn_of'))
 
+    models.mark_task_imported(task_id)
     return task_id
 
 
@@ -1074,6 +1075,7 @@ def overwrite_task_from_import(existing_task_id, task_data, reset_progress=False
     if not reset_progress:
         _recalculate_completion(existing_task_id)
 
+    models.mark_task_imported(existing_task_id)
     return existing_task_id
 
 

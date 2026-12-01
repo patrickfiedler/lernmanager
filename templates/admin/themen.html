@@ -46,13 +46,15 @@
                 <th class="sortable" data-sort="fach" style="cursor: pointer;">Fach <span class="sort-arrow"></span></th>
                 <th class="sortable" data-sort="stufe" style="cursor: pointer;">Stufe <span class="sort-arrow"></span></th>
                 <th class="sortable" data-sort="kategorie" style="cursor: pointer;">Kategorie <span class="sort-arrow"></span></th>
+                <th class="sortable" data-sort="importiert" style="cursor: pointer;">Importiert am <span class="sort-arrow"></span></th>
                 <th>Aktionen</th>
             </tr>
         </thead>
         <tbody id="themen-body">
             {% for task in tasks %}
             <tr data-name="{{ task.name }}" data-fach="{{ task.fach }}" data-stufe="{{ task.stufe }}"
-                data-stufe-key="{{ task.stufe_key }}" data-kategorie="{{ task.kategorie }}">
+                data-stufe-key="{{ task.stufe_key }}" data-kategorie="{{ task.kategorie }}"
+                data-importiert="{{ task.imported_at or '' }}">
                 <td>
                     {# teachers read the print view; the editor is admin-only #}
                     <a href="{{ url_for('admin_thema_detail', task_id=task.id) if is_admin else url_for('admin_thema_drucken', task_id=task.id) }}">
@@ -67,6 +69,10 @@
                     {% else %}
                     <span class="badge badge-warning">⭐ Bonus</span>
                     {% endif %}
+                </td>
+                {# imported_at is 'YYYY-MM-DD HH:MM:SS'; NULL = created by hand or imported before migrate_097 #}
+                <td title="{{ task.imported_at or 'nicht importiert' }}">
+                    {% if task.imported_at %}{% set d = task.imported_at[:10].split('-') %}{{ d[2] }}.{{ d[1] }}.{{ d[0] }}{% else %}<span class="text-muted">–</span>{% endif %}
                 </td>
                 <td>
                     {% if is_admin %}

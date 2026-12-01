@@ -248,7 +248,8 @@ def init_db():
                 unit_slug TEXT,  -- stable author-chosen ID (e.g. "modul_01"), referenced by other units' connections.building_on
                 connections_json TEXT,  -- JSON: {building_on: [...], arriving_at: [...]} (Clayden-style unit connections)
                 material_variants_json TEXT,  -- migrate_063: [{key, assignment, sets: [[datei, ...], ...]}], see assign_material_variants()
-                seilbahn_of TEXT  -- migrate_064: unit_slug of the regular topic this one is the Seilbahn twin of
+                seilbahn_of TEXT,  -- migrate_064: unit_slug of the regular topic this one is the Seilbahn twin of
+                imported_at TEXT  -- migrate_097: last JSON/ZIP import (new or overwrite); NULL = never imported
             );
 
             CREATE UNIQUE INDEX IF NOT EXISTS idx_task_unit_slug ON task(unit_slug) WHERE unit_slug IS NOT NULL;
@@ -2318,6 +2319,12 @@ def create_task(name, beschreibung, lernziel, fach, stufe, kategorie, quiz_json=
             (name, number, beschreibung, lernziel, lernziel_schueler, fach, stufe, kategorie, quiz_json, why_learn_this, module_tier, unit_slug, connections_json)
         )
         return cursor.lastrowid
+
+
+def mark_task_imported(task_id):
+    """Stamp task.imported_at with now; called after a JSON/ZIP import or overwrite."""
+    with db_session() as conn:
+        conn.execute("UPDATE task SET imported_at = ? WHERE id = ?", (now_local(), task_id))
 
 
 def update_task(task_id, name, beschreibung, lernziel, fach, stufe, kategorie, quiz_json=None, number=0, why_learn_this=None, subtask_quiz_required=None, lernziel_schueler=None, module_tier='kern_standard', unit_slug=None, connections_json=None):
