@@ -1,0 +1,22 @@
+{# Practice question(s) at the [uebung] mark. It sits inside .task-content, so no
+   <ol> here: numbered list items would get step checkboxes. #}
+<div class="card uebung-box">
+    <strong>✍️ Übe zuerst</strong>
+    {% for f in uebung %}
+    <div class="uebung-frage" data-frage="{{ loop.index0 }}" data-url="{{ uebung_url }}">
+        <label for="uebung-{{ loop.index0 }}">{{ f.text }}</label>
+        <textarea id="uebung-{{ loop.index0 }}" rows="3" maxlength="{{ uebung_max }}">{{ f.versionen[-1] if f.versionen else '' }}</textarea>
+        <button type="button" class="btn btn-primary btn-sm">{{ 'Verbesserte Antwort speichern' if f.versionen else 'Antwort speichern und vergleichen' }}</button>
+        <span class="uebung-meldung" role="status"></span>
+        <div class="uebung-muster" {% if not f.versionen %}hidden{% endif %}>
+            <strong>So könnte eine gute Antwort aussehen:</strong>
+            <p class="uebung-muster-text">{{ f.musterloesung or '' }}</p>
+            <p>Vergleiche. Was fehlt bei dir? Verbessere deine Antwort.</p>
+        </div>
+        <details class="uebung-fruehere" {% if f.versionen|length < 2 %}hidden{% endif %}>
+            <summary>Frühere Fassungen</summary>
+            <ul>{% for v in f.versionen[:-1] %}<li>{{ v }}</li>{% endfor %}</ul>
+        </details>
+    </div>
+    {% endfor %}
+</div>

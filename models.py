@@ -14,6 +14,7 @@ import urllib.request
 import urllib.error
 from werkzeug.security import generate_password_hash, check_password_hash
 import config
+import uebung
 from utils import material_filename, stored_files, galerie_bilder
 
 # Terminology mapping (UI German → Database English):
@@ -298,6 +299,7 @@ def init_db():
                 fork_required INTEGER NOT NULL DEFAULT 1,  -- 0=enrichment fork (unpicked branches stay as Zusatz)
                 is_intro INTEGER NOT NULL DEFAULT 0,  -- 1=Einführung subtask, excluded from progress-count denominator
                 sammeln_json TEXT,  -- migrate_078: {"sammeln": {...}} and/or {"sammeln_download": {...}}
+                uebung_json TEXT,  -- migrate_098: {"questions": [...]} shown at the [uebung] line
                 abschnitte_json TEXT,  -- migrate_087: [{"id", "text"}] teacher-graded sections of an abnahme/artefakt; NULL = one whole
                 content_changed_at DATETIME,  -- migrate_081: last edit of SUBTASK_CONTENT_FIELDS; NULL = unchanged since creation (or before 081)
                 FOREIGN KEY (task_id) REFERENCES task(id) ON DELETE CASCADE
@@ -826,6 +828,20 @@ def init_db():
             );
             CREATE INDEX IF NOT EXISTS idx_sammel_zeile_log_klasse
                 ON sammel_zeile_log(klasse_id, sammel_id, student_id);
+
+            -- migrate_098: every saved version of a practice answer (append-only)
+            CREATE TABLE IF NOT EXISTS uebung_antwort (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                student_id INTEGER NOT NULL,
+                subtask_id INTEGER NOT NULL,
+                frage TEXT NOT NULL,  -- question text: an edited question starts empty
+                antwort TEXT NOT NULL,
+                zeit TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                FOREIGN KEY (student_id) REFERENCES student(id) ON DELETE CASCADE,
+                FOREIGN KEY (subtask_id) REFERENCES subtask(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_uebung_antwort_student_subtask
+                ON uebung_antwort(student_id, subtask_id);
 
             -- migrate_093: one upload sent to the grading service in feedback mode
             CREATE TABLE IF NOT EXISTS artifact_feedback_job (
@@ -1970,6 +1986,7 @@ def _delete_student_rows(conn, student_id):
     conn.execute("DELETE FROM artifact_feedback_job WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM sammel_zeile WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM sammel_zeile_log WHERE student_id = ?", (student_id,))
+    conn.execute("DELETE FROM uebung_antwort WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM grading_result WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM grading_audit WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM student WHERE id = ?", (student_id,))
@@ -2959,6 +2976,8 @@ def export_task_to_dict(task_id):
                 st_data['artifact_gate'] = json.loads(subtask['artifact_gate_json'])
             if subtask.get('sammeln_json'):
                 st_data.update(json.loads(subtask['sammeln_json']))
+            if subtask.get('uebung_json'):
+                st_data['uebung'] = json.loads(subtask['uebung_json'])
             subtasks_data.append(st_data)
 
         materials_data = []
@@ -3341,7 +3360,7 @@ def create_subtask(task_id, beschreibung, reihenfolge=0, estimated_minutes=None,
                    artifact_gate_json=None, checkpoint_type=None, kern_standard_tag=None,
                    checkpoint_hints_json=None, fork_group=None, fork_branch=None,
                    fork_branch_label=None, fork_branch_note=None, fork_required=1, is_intro=0,
-                   sammeln_json=None, abschnitte_json=None):
+                   sammeln_json=None, abschnitte_json=None, uebung_json=None):
     """Create a subtask."""
     with db_session() as conn:
         if checkpoint_type:
@@ -3353,6 +3372,9 @@ def create_subtask(task_id, beschreibung, reihenfolge=0, estimated_minutes=None,
         if abschnitte_json:
             conn.execute("UPDATE subtask SET abschnitte_json = ? WHERE id = ?",
                          (abschnitte_json, cursor.lastrowid))
+        if uebung_json:
+            conn.execute("UPDATE subtask SET uebung_json = ? WHERE id = ?",
+                         (uebung_json, cursor.lastrowid))
         return cursor.lastrowid
 
 
@@ -3367,7 +3389,8 @@ def delete_subtask(subtask_id):
 # replaced; content_changed_at records when that happened, so a tick from
 # before it can be told apart (admin_thema_detail, Bearbeitungsstand).
 SUBTASK_CONTENT_FIELDS = ('beschreibung', 'quiz_json', 'fertig_wenn', 'tipps',
-                          'checkpoint_hints_json', 'artifact_gate_json', 'sammeln_json')
+                          'checkpoint_hints_json', 'artifact_gate_json', 'sammeln_json',
+                          'uebung_json')
 
 
 def _normalized_content(field, value):
@@ -3600,6 +3623,7 @@ def update_subtasks_from_import(task_id, subtasks_data):
             is_intro = 1 if sub.get('is_intro') else 0
             sammeln_json = sammeln_json_from_subtask(sub)
             abschnitte_json = abschnitte_json_from_subtask(sub)
+            uebung_json = uebung.json_from_subtask(sub)
             if checkpoint_type:
                 quiz_json = checkpoint_quiz_with_ids(
                     conn, old_by_pos[pos]['id'] if pos in old_by_pos else None, quiz_json)
@@ -3624,7 +3648,8 @@ def update_subtasks_from_import(task_id, subtasks_data):
                     'beschreibung': sub['beschreibung'], 'quiz_json': quiz_json,
                     'fertig_wenn': fertig_wenn, 'tipps': tipps,
                     'checkpoint_hints_json': checkpoint_hints,
-                    'artifact_gate_json': gate_json, 'sammeln_json': sammeln_json})
+                    'artifact_gate_json': gate_json, 'sammeln_json': sammeln_json,
+                    'uebung_json': uebung_json})
                 subtask_id_by_position[pos] = sub_id
             else:
                 # INSERT new subtask at this position
@@ -3636,8 +3661,8 @@ def update_subtasks_from_import(task_id, subtasks_data):
                 )
                 subtask_id_by_position[pos] = cursor.lastrowid
             # Import carries the whole Aufgabe: no `abschnitte` = graded as one whole.
-            conn.execute("UPDATE subtask SET abschnitte_json = ? WHERE id = ?",
-                         (abschnitte_json, subtask_id_by_position[pos]))
+            conn.execute("UPDATE subtask SET abschnitte_json = ?, uebung_json = ? WHERE id = ?",
+                         (abschnitte_json, uebung_json, subtask_id_by_position[pos]))
 
         # Delete old subtasks at positions no longer present
         for old_pos, old_sub in old_by_pos.items():
@@ -4452,6 +4477,22 @@ def save_step_ticks(student_id, subtask_id, step_keys):
             'step_keys = excluded.step_keys, updated_at = excluded.updated_at',
             (student_id, subtask_id, json.dumps(step_keys), datetime.now().isoformat(timespec='seconds'))
         )
+
+
+def get_uebung_antworten(student_id, subtask_id, frage):
+    """A student's saved versions of one practice question, oldest first."""
+    with db_session() as conn:
+        rows = conn.execute(
+            'SELECT antwort FROM uebung_antwort WHERE student_id = ? AND subtask_id = ? '
+            'AND frage = ? ORDER BY id', (student_id, subtask_id, frage)).fetchall()
+    return [r['antwort'] for r in rows]
+
+
+def add_uebung_antwort(student_id, subtask_id, frage, antwort):
+    with db_session() as conn:
+        conn.execute(
+            'INSERT INTO uebung_antwort (student_id, subtask_id, frage, antwort) VALUES (?, ?, ?, ?)',
+            (student_id, subtask_id, frage, antwort))
 
 
 def toggle_student_subtask(student_task_id, subtask_id, erledigt):

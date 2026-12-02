@@ -222,7 +222,14 @@
 
             <div class="task-content markdown-content">
                 {% if active_subtask %}
-                {{ active_subtask.beschreibung | markdown(topic_materials) }}
+                {% set aufgabe_html = active_subtask.beschreibung | markdown(topic_materials) %}
+                {% if uebung %}
+                {% set uebung_box %}{% include 'student/_uebung_box.html' %}{% endset %}
+                {{ aufgabe_html.replace('<div class="uebung-slot"></div>'|safe, uebung_box) }}
+                <script src="{{ url_for('static', filename='js/uebung.js') }}" defer></script>
+                {% else %}
+                {{ aufgabe_html }}
+                {% endif %}
                 {% endif %}
             </div>
 

@@ -1109,6 +1109,13 @@ kbd {
     margin-bottom: 0;
 }
 
+/* Practice question between two work steps (uebung.py) */
+.uebung-box { margin: 1rem 0; padding: 1rem; }
+.uebung-frage label { display: block; margin: 0.5rem 0 0.25rem; }
+.uebung-frage textarea { width: 100%; margin-bottom: 0.5rem; font: inherit; }
+.uebung-muster { margin-top: 0.75rem; padding: 0.75rem 1rem; border-radius: 6px; background: var(--gray-100); }
+.uebung-muster-text { white-space: pre-wrap; }
+
 .markdown-content table {
     width: 100%;
     border-collapse: collapse;

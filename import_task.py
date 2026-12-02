@@ -22,6 +22,7 @@ import artifact_checker
 import config
 import inline_images
 import models
+import uebung
 from utils import (allowed_file, material_filename, material_pfad, is_reserved_material_folder,
                    bundled_files, file_extension, GALERIE_EXTENSIONS)
 
@@ -573,6 +574,9 @@ def validate_task_structure(data, warnings=None):
     _validate_material_variants(task, errors)
     _validate_material_klassen(task, errors)
     _validate_sammeln(task, errors)
+    for i, st in enumerate(task.get('subtasks') or [], 1):
+        if isinstance(st, dict):
+            errors.extend(uebung.validate(st, f"Subtask {i}"))
 
     # Validate topic-level quiz
     if 'quiz' in task and task['quiz']:
@@ -910,7 +914,8 @@ def import_task(task_data, dry_run=False, warnings=None):
                                        fork_branch_label=fork_branch_label, fork_branch_note=fork_branch_note,
                                        fork_required=fork_required, is_intro=is_intro,
                                        sammeln_json=models.sammeln_json_from_subtask(sub),
-                                       abschnitte_json=models.abschnitte_json_from_subtask(sub))
+                                       abschnitte_json=models.abschnitte_json_from_subtask(sub),
+                                       uebung_json=uebung.json_from_subtask(sub))
         subtask_id_by_position[reihenfolge] = sub_id
 
     # Create materials and restore subtask assignments

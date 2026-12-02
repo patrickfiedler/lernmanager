@@ -24,6 +24,7 @@ from werkzeug.utils import secure_filename
 from markupsafe import Markup
 import markdown as md
 import step_keys
+import uebung
 
 import config
 import models
@@ -85,7 +86,7 @@ def markdown_filter(text, materials=None):
     """
     if not text:
         return ''
-    text = normalize_markdown_lists(text)
+    text = uebung.mit_platzhalter(normalize_markdown_lists(text))
     extensions = ['nl2br', 'fenced_code', 'tables', 'sane_lists',
                   inline_images.InlineImageExtension(_inline_image_resolver(materials)),
                   key_combos.KeyComboExtension(config.KEY_COMBO_MODIFIERS)]
@@ -6203,7 +6204,14 @@ def student_klasse(slug):
     if sammeln:
         sammeln['position'] = subtasks.index(active) + 1
 
+    uebung_fragen = _uebung_context(student_id, active) if active in subtasks else []
+    uebung_url = url_for('student_uebung_antwort', slug=slug, position=subtasks.index(active) + 1) \
+        if uebung_fragen else None
+
     return render_template('student/klasse.html',
+                           uebung=uebung_fragen,
+                           uebung_url=uebung_url,
+                           uebung_max=uebung.ANTWORT_MAX,
                            sammeln=sammeln,
                            step_ticks=step_ticks,
                            retry_checkpoint_ids=retry_checkpoint_ids,
@@ -7095,6 +7103,41 @@ def student_quiz(slug):
         return redirect(url_for('student_dashboard'))
 
     return _handle_quiz(student_id, student, task, slug, task['quiz_json'])
+
+
+# ============ Übung zwischen Schritten ============
+
+def _uebung_context(student_id, subtask):
+    """The practice questions of an Aufgabe with this student's versions. The
+    model answer is only included once the student has saved one of their own."""
+    result = []
+    for frage in uebung.fragen(subtask.get('uebung_json')):
+        versionen = models.get_uebung_antworten(student_id, subtask['id'], frage['text'])
+        result.append({'text': frage['text'], 'versionen': versionen,
+                       'musterloesung': frage['musterloesung'] if versionen else None})
+    return result
+
+
+@app.route('/schueler/thema/<slug>/aufgabe/<int:position>/uebung', methods=['POST'])
+@student_required
+def student_uebung_antwort(slug, position):
+    """Save one version of a practice answer, answer with the model answer."""
+    student_id = session['student_id']
+    _, subtask = _resolve_student_subtask(student_id, slug, position)
+    data = request.get_json(silent=True) or {}
+    fragen = uebung.fragen(subtask.get('uebung_json')) if subtask else []
+    nr = data.get('frage')
+    if not isinstance(nr, int) or not 0 <= nr < len(fragen):
+        return jsonify({'status': 'error', 'message': 'Frage nicht gefunden.'}), 404
+    frage = fragen[nr]
+    text = str(data.get('text') or '').strip()[:uebung.ANTWORT_MAX]
+    versionen = models.get_uebung_antworten(student_id, subtask['id'], frage['text'])
+    problem = uebung.antwort_problem(text, versionen) if text else 'Schreibe zuerst deine Antwort.'
+    if problem:
+        return jsonify({'status': 'error', 'message': problem}), 400
+    models.add_uebung_antwort(student_id, subtask['id'], frage['text'], text)
+    return jsonify({'status': 'ok', 'musterloesung': frage['musterloesung'],
+                    'versionen': versionen + [text]})
 
 
 # ============ Zeilen sammeln (MBI request 2026-11-11) ============
