@@ -1376,6 +1376,19 @@ def admin_grading_match_logins():
     return jsonify({'matches': matches, 'unmatched': unmatched})
 
 
+@app.route('/admin/grading/sammel-checks', methods=['POST'])
+@admin_required
+def admin_grading_sammel_checks():
+    """AJAX: approval state of collected lines for the manifest's
+    `lernmanager_checks`. Asked again right before upload, because the manifest
+    is fixed there."""
+    payload = request.get_json(silent=True) or {}
+    rubric, logins = payload.get('rubric'), payload.get('logins')
+    if not isinstance(rubric, str) or not isinstance(logins, list) or not all(isinstance(l, str) for l in logins):
+        return jsonify({'error': 'rubric (string) and logins (list of strings) are required'}), 400
+    return jsonify({'checks': models.sammel_checks_for_logins(rubric, logins)})
+
+
 @app.route('/admin/grading/upload/complete', methods=['POST'])
 @admin_required
 def admin_grading_upload_complete():

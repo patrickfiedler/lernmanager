@@ -369,3 +369,38 @@ def test_dezimalkomma_must_be_bool():
     assert 'dezimalkomma muss true oder false sein' in _errors(data)
     data['task']['subtasks'][1]['sammeln_download']['dezimalkomma'] = True
     import_task.validate_task_structure(data)
+
+
+# ---- lernmanager_checks in the grading manifest (2026-12-02) ----
+
+@pytest.mark.parametrize('zeilen, expected', [
+    ([], False),
+    ([{'text': 'a', 'text_frei': 'a', 'abgelehnt': 0}], True),
+    ([{'text': 'a', 'text_frei': None, 'abgelehnt': 0}], None),    # new
+    ([{'text': 'b', 'text_frei': 'a', 'abgelehnt': 0}], None),     # changed after approval
+    ([{'text': 'a', 'text_frei': None, 'abgelehnt': 1}], False),   # rejected
+    ([{'text': 'x', 'text_frei': None, 'abgelehnt': 1},
+      {'text': 'a', 'text_frei': 'a', 'abgelehnt': 0}], True),     # two classes
+    ([{'text': 'x', 'text_frei': None, 'abgelehnt': 1},
+      {'text': 'a', 'text_frei': None, 'abgelehnt': 0}], None),
+])
+def test_sammel_check_state(zeilen, expected):
+    assert models.sammel_check_state(zeilen) is expected
+
+
+def test_sammel_checks_for_logins(db):
+    data = _data()
+    data['task']['subtasks'][1]['graded_artifact'] = {'keyword': 'schulweg-rubrik', 'format': 'xlsx', 'rubric': 'r'}
+    task_id = import_task.import_task(data)
+    klasse = models.create_klasse('7a')
+    sid = _student('anna', klasse, task_id)
+    _student('ben', klasse, task_id)
+    for login in ('anna', 'ben'):
+        with models.db_session() as conn:
+            conn.execute("UPDATE student SET netzwerk_id = ? WHERE username = ?", (login, login))
+    models.set_sammel_zeile(klasse, T, 'schulweg', sid, '25;3,5;Bus')
+
+    checks = models.sammel_checks_for_logins('schulweg-rubrik', ['anna', 'ben', 'nobody'])
+
+    assert checks == {'anna': {'schulweg': None}, 'ben': {'schulweg': False}}
+    assert models.sammel_checks_for_logins('andere-rubrik', ['anna']) == {}

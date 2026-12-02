@@ -10373,6 +10373,57 @@ def sammel_formel_verdacht(text):
     return any(_FORMEL_ZELLE.match(cell) for cell in re.split(r'[;,\t]', text or ''))
 
 
+def sammel_check_state(zeilen):
+    """The value one student's collection line sends in the grading manifest
+    (`lernmanager_checks`, grading-service-deployment.md § Inbound).
+
+    zeilen: this student's rows for one collection, each with `text`,
+    `text_frei` (approved text or None) and `abgelehnt` (0/1). Usually zero or
+    one row; several if the student has lines from more than one class.
+
+    True  = a current text is approved (1 point)
+    None  = a new or changed line waits for the teacher (rule 2026-12-02:
+            a line changed after approval waits again)
+    False = no line, or rejected
+    """
+    if any(not z['abgelehnt'] and z['text_frei'] == z['text'] for z in zeilen):
+        return True
+    if any(not z['abgelehnt'] for z in zeilen):
+        return None
+    return False
+
+
+def sammel_checks_for_logins(rubric, logins):
+    """{login: {sammel_id: True/False/None}} for every collection of the Themen
+    graded with this rubric. Empty if those Themen collect nothing. Logins no
+    student has are left out."""
+    collections = set()  # (thema, sammel_id)
+    for task_id in get_tasks_by_grading_keyword(rubric):
+        thema = sammel_thema(task_id)
+        for subtask in get_subtasks(task_id):
+            cfg = json.loads(subtask['sammeln_json'] or '{}').get('sammeln')
+            if cfg:
+                collections.add((thema, cfg['id']))
+    if not collections or not logins:
+        return {}
+    sammel_ids = {sammel_id for _, sammel_id in collections}
+    placeholders = ','.join('?' * len(logins))
+    with db_session() as conn:
+        students = conn.execute(
+            f"SELECT id, netzwerk_id FROM student WHERE netzwerk_id IN ({placeholders})", logins).fetchall()
+        result = {}
+        for student in students:
+            rows = conn.execute(
+                "SELECT thema, sammel_id, text, text_frei, abgelehnt FROM sammel_zeile WHERE student_id = ?",
+                (student['id'],)).fetchall()
+            result[student['netzwerk_id']] = {
+                sammel_id: sammel_check_state(
+                    [r for r in rows if r['sammel_id'] == sammel_id and (r['thema'], sammel_id) in collections])
+                for sammel_id in sammel_ids
+            }
+    return result
+
+
 def get_sammel_zeile(klasse_id, thema, sammel_id, student_id):
     """This student's own line as {'text', 'wartet', 'abgelehnt'}, or None."""
     with db_session() as conn:

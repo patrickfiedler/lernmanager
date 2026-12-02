@@ -57,6 +57,7 @@
         </div>
 
         <div id="match-summary" style="display: none; margin-bottom: 1rem;"></div>
+        <div id="sammel-summary" style="margin-bottom: 1rem; color: #92400e;"></div>
 
         <button type="submit" id="submit-btn" class="btn btn-primary" disabled>Hochladen und Bewertung starten</button>
         <div id="upload-progress" style="display: none; margin-top: 0.75rem;">
@@ -240,7 +241,40 @@ function updateSubmitEnabled() {
     submitBtn.disabled = !(serviceOnline && taskOk && matchedRoster && matchedRoster.length > 0);
 }
 
-document.getElementById('task-select').addEventListener('change', updateSubmitEnabled);
+function selectedRubric() {
+    const option = document.getElementById('task-select').selectedOptions[0];
+    return option && option.dataset.rubric ? option.dataset.rubric : '';
+}
+
+// Approval state of collected lines (`lernmanager_checks`) for the chosen
+// rubric; null = waits for the teacher, so name those before uploading.
+async function loadSammelChecks() {
+    const box = document.getElementById('sammel-summary');
+    const rubric = selectedRubric();
+    box.textContent = '';
+    if (!rubric || !matchedRoster || !matchedRoster.length) return {};
+    const resp = await fetch('{{ url_for("admin_grading_sammel_checks") }}', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+        body: JSON.stringify({ rubric, logins: matchedRoster.map(m => m.login) }),
+    });
+    if (!resp.ok) throw new Error(`Freigaben nicht lesbar (HTTP ${resp.status})`);
+    const { checks } = await resp.json();
+    const waiting = matchedRoster
+        .filter(m => Object.values(checks[m.login] || {}).includes(null))
+        .map(m => m.names.join(' '));
+    if (waiting.length && rubric === selectedRubric()) {
+        box.textContent = `⏳ ${waiting.length} gesammelte Zeile(n) warten auf Freigabe: ${waiting.join(', ')}. `
+            + 'Vor dem Hochladen auf der Klassenseite freigeben, sonst gibt es dafür 0 Punkte.';
+    }
+    return checks;
+}
+
+function showSammelChecks() {
+    loadSammelChecks().catch(e => { document.getElementById('sammel-summary').textContent = e.message; });
+}
+
+document.getElementById('task-select').addEventListener('change', () => { updateSubmitEnabled(); showSammelChecks(); });
 
 document.getElementById('archive-input').addEventListener('change', async function () {
     const parseStatus = document.getElementById('parse-status');
@@ -285,6 +319,7 @@ document.getElementById('archive-input').addEventListener('change', async functi
     const data = await resp.json();
     parseStatus.textContent = '';
     matchedRoster = data.matches;
+    showSammelChecks();
 
     const rows = [];
     rows.push(`<div class="card"><div style="padding: 0.75rem 1rem;">`);
@@ -348,7 +383,9 @@ document.getElementById('grading-upload-form').addEventListener('submit', async 
     try {
         // Step 1: open the job -- manifest only, no archive (chunked mode,
         // mirrors Invoke-GradingUpload's -Fields-only POST /jobs call).
+        const checks = await loadSammelChecks();
         const manifestStudents = matchedRoster.map(m => ({
+            lernmanager_checks: checks[m.login],
             login: m.login, names: m.names, lernpfad: m.lernpfad || undefined,
             klasse: m.klasse || undefined, klassenstufe: m.klassenstufe ?? undefined, files: [],
         }));
