@@ -1,0 +1,19 @@
+{# One checkpoint point, as the overview and the review page show it.
+   p = one entry of app._checkpoint_point_marks. ✏️ = set by the teacher; struck grey
+   number = no longer counts. Legend: cp_point_legend(). #}
+{% macro cp_point(p) -%}
+<span class="cp-point{% if p.muted %} cp-point-muted{% endif %}">F{{ p.nr }}&nbsp;<strong>{% if p.was is not none %}<s>{{ p.was }}</s>{% elif p.points is none %}–{% else %}{{ p.points }}{% endif %}</strong>{% if p.edited %}<span class="cp-point-edited" role="img" aria-label="von deiner Lehrkraft gesetzt" title="von deiner Lehrkraft gesetzt">✏️</span>{% endif %}</span>
+{%- endmacro %}
+
+{% macro cp_point_legend(points) -%}
+{% if points and points|selectattr('edited')|list %}<span class="cp-point-legend">✏️ = von deiner Lehrkraft gesetzt{% if points|selectattr('was', 'ne', none)|list %}, durchgestrichen = zählt nicht mehr{% endif %}</span>{% endif %}
+{%- endmacro %}
+
+{% macro cp_point_style() -%}
+<style>
+.cp-point { white-space: nowrap; }
+.cp-point-muted { color: #9ca3af; }
+.cp-point-edited { font-size: 0.8em; margin-left: 0.1rem; }
+.cp-point-legend { display: block; font-size: 0.8rem; color: #6b7280; }
+</style>
+{%- endmacro %}

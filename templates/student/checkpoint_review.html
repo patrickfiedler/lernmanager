@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from 'student/_cp_point.html' import cp_point, cp_point_legend, cp_point_style %}
 
 {% block title %}{{ checkpoint_titel or 'Checkpoint' }} - {{ task.name }} - Lernmanager{% endblock %}
 
@@ -23,15 +24,16 @@
         ✅ Abgeschlossen. Deine Lehrkraft hat das noch nicht geprüft, die Punkte können
         sich noch ändern.
         {% elif review.status == 'confirmed' %}
-        ✅ Abgeschlossen, von deiner Lehrkraft geprüft und bestätigt.
+        ✅ Abgeschlossen. Deine Lehrkraft hat alle Fragen geprüft und die Punkte bestätigt.
         {% else %}
-        ✏️ Abgeschlossen, von deiner Lehrkraft geprüft und geändert.
+        ✏️ Abgeschlossen. Deine Lehrkraft hat alle Fragen geprüft; Fragen mit ✏️ hat sie neu bewertet.
         {% endif %}
     </p>
 
     {% if review.questions and review.legacy_score is none %}
     <p class="checkpoint-review-points" aria-label="Punkte je Frage">
-        {% for q in review.questions %}<span class="cp-point">F{{ q.nr }}&nbsp;<strong>{{ '–' if q.points is none else q.points }}</strong></span>{% if not loop.last %} · {% endif %}{% endfor %}
+        {% for q in review.questions %}{{ cp_point(q.mark) if q.mark else ('F' ~ q.nr ~ ' –') }}{% if not loop.last %} · {% endif %}{% endfor %}
+        {{ cp_point_legend(review.questions|map(attribute='mark')|select|list) }}
     </p>
     <p class="text-muted checkpoint-review-note">Punkte je Frage: 3 = im ersten Versuch ohne Tipp, 2 = mit Tipp oder mehreren Versuchen, 0 = nicht gelöst, – = zählt (noch) nicht.</p>
     {% elif review.legacy_score is not none %}
@@ -56,11 +58,11 @@
 </div>
 
 {% for q in review.questions %}
-<details class="card mb-1 cp-question">
-    <summary>
+<details class="card mb-1 cp-question" id="frage-{{ q.nr }}">
+    <summary{% if q.mark and q.mark.muted %} class="cp-point-muted"{% endif %}>
         <strong>Frage {{ q.nr }}</strong>
         {% if review.legacy_score is none %}
-        · {{ 'zählt nicht' if q.points is none else q.points ~ (' Punkt' if q.points == 1 else ' Punkte') }}
+        · {% if q.mark and q.mark.was is not none %}<s>{{ q.mark.was }}</s> {% endif %}{{ 'zählt nicht' if q.points is none else q.points ~ (' Punkt' if q.points == 1 else ' Punkte') }}{% if q.mark and q.mark.edited %} ✏️{% endif %}
         {% if q.why %}<span class="text-muted">· {{ q.why }}</span>{% endif %}
         {% endif %}
     </summary>
@@ -104,7 +106,6 @@
 .checkpoint-review-points { font-size: 1.1rem; }
 .checkpoint-review-note { font-size: 0.85rem; }
 .checkpoint-review-feedback { margin-top: 0.5rem !important; }
-.cp-point { white-space: nowrap; }
 .cp-question.card { padding: 0; }
 .cp-question > summary { cursor: pointer; padding: 0.75rem 1rem; }
 .cp-question-body { padding: 0 1rem 0.75rem; }
@@ -118,4 +119,5 @@
 .cp-hint { margin: 0.3rem 0 0; }
 .cp-hints { margin: 0.25rem 0 0 1.25rem; }
 </style>
+{{ cp_point_style() }}
 {% endblock %}

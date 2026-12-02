@@ -143,7 +143,10 @@ def test_student_reads_zaehlt_nicht(data, client):
     with client.session_transaction() as sess:
         sess["student_id"] = a
     body = client.get("/schueler/checkpoints").get_data(as_text=True)
-    assert "F2 –" in body
+    # Patrick 2026-12-02: the old point stays visible, struck, grey, with the pencil --
+    # so the student sees that and what changed.
+    assert '<span class="cp-point cp-point-muted">F2&nbsp;<strong><s>0</s></strong>' in body
+    assert "durchgestrichen = zählt nicht mehr" in body
 
 
 def test_exports_say_which_question_is_not_graded(data, as_admin):
@@ -200,3 +203,22 @@ def test_a_question_deleted_from_the_quiz_counts_for_nobody(data, as_admin):
                          .get_data(as_text=True))["sessions"][0]
     assert [q["nicht_gewertet_grund"] for q in session["fragen"]] == [
         None, "ausgeschaltet", None, "frage_entfernt"]
+
+
+def test_review_page_marks_the_excluded_question(data, client):
+    """Same marks on the review page: struck old point, grey, pencil, anchor."""
+    a = data["students"][0]
+    _sit(data, a, {"0": 3, "1": 2, "2": 3})
+    models.set_question_excluded(data["cp"], 1, True)
+    with client.session_transaction() as sess:
+        sess["student_id"] = a
+    import app as app_module
+    task = [t for t in models.get_all_student_tasks(a, data["klasse_id"])
+            if t["id"] == data["task_id"]][0]
+    slug = app_module.topic_slug(task)
+    body = client.get(f"/schueler/thema/{slug}/aufgabe-1/quiz",
+                      follow_redirects=True).get_data(as_text=True)
+    assert "Abgeschlossen" in body
+    assert 'id="frage-2"' in body
+    assert '<summary class="cp-point-muted">' in body
+    assert "<s>2</s> zählt nicht ✏️" in " ".join(body.split())

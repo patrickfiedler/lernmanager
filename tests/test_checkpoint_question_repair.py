@@ -170,6 +170,8 @@ def test_hand_set_score_rewrites_only_that_question(as_admin):
     assert attempt["score"] == 3          # min() over the questions that count
     # Provenance: without this the correction is invisible on the next visit.
     assert json.loads(attempt["question_scores_manual_json"]) == {"1": 3}
+    # Re-scoring one sitting = reviewing it (Patrick 2026-12-02).
+    assert attempt["reviewed_at"] is not None
 
 
 def test_zaehlt_nicht_takes_the_question_out_of_the_min(as_admin):

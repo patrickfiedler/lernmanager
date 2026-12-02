@@ -197,6 +197,18 @@ def test_a_real_override_reads_as_changed(checkpoint_data):
     assert models.checkpoint_review_status(row) == "changed"
 
 
+def test_a_hand_set_question_reads_as_changed(checkpoint_data):
+    """Rescoring one question rewrites `score` too, so the old number comparison
+    called this 'confirmed' (found 2026-12-02)."""
+    attempt_id = _log_session(checkpoint_data, [{"question_index": 0}], score=2)
+    models.update_checkpoint_attempt_scores(attempt_id, {"0": 3}, 3, manual_scores={"0": 3})
+    models.set_checkpoint_teacher_review(attempt_id, None, "", "", 1)
+
+    row = models.get_checkpoint_reviews()[0]
+    assert row["score"] == row["effective_score"] == 3
+    assert models.checkpoint_review_status(row) == "changed"
+
+
 def test_student_feedback_is_stored_separately_from_the_private_note(checkpoint_data):
     """The two note fields must never collapse into one: teacher_note was written
     under a documented promise that only the teacher reads it."""

@@ -1,4 +1,5 @@
 {% extends 'base.html' %}
+{% from 'student/_cp_point.html' import cp_point, cp_point_legend, cp_point_style %}
 {% block title %}Meine Checkpoints{% endblock %}
 
 {% block content %}
@@ -24,6 +25,7 @@
                     {% if cp.status == 'erledigt' %}✅{% elif cp.status == 'wiederholen' %}🔁{% elif cp.status == 'neu_geoeffnet' %}🔄{% elif cp.status == 'vorlaeufig' %}⏳{% elif cp.status == 'begonnen' %}▶{% else %}⬜{% endif %}
                     {{ cp.titel }}
                     {% if cp.kern %}<span class="cp-badge cp-kern" title="Kern-Checkpoint">Kern</span>{% endif %}
+                    {% if cp.geprueft and cp.status == 'erledigt' %}<span class="cp-badge cp-geprueft" title="Deine Lehrkraft hat alle Fragen und Antworten geprüft">✓ geprüft</span>{% endif %}
                 </div>
                 <div class="cp-note">
                     {% if cp.status == 'offen' %}
@@ -40,7 +42,7 @@
                     {% elif cp.status == 'vorlaeufig' %}
                         Deine Meldung wird noch geprüft — die Punkte stehen erst danach fest.
                     {% else %}
-                        {% if cp.points %}Punkte je Frage: {% for p in cp.points %}F{{ p.nr }} {{ '–' if p.points is none else p.points }}{% if not loop.last %} · {% endif %}{% endfor %}{% else %}Schwächste Frage: {{ cp.score }} von 3 Punkten{% endif %}{% if cp.geprueft %}, von deiner Lehrkraft angesehen{% endif %}.
+                        {% if cp.points %}Punkte je Frage: {% for p in cp.points %}{{ cp_point(p) }}{% if not loop.last %} · {% endif %}{% endfor %}{{ cp_point_legend(cp.points) }}{% else %}Schwächste Frage: {{ cp.score }} von 3 Punkten.{% endif %}
                     {% endif %}
                     {% if cp.feedback %}<br>💬 {{ cp.feedback }}{% endif %}
                 </div>
@@ -67,6 +69,8 @@
 .cp-note { font-size: 0.85rem; color: #6b7280; margin-top: 0.15rem; }
 .cp-badge { font-size: 0.7rem; padding: 0.05rem 0.35rem; border-radius: 0.25rem; margin-left: 0.3rem; }
 .cp-kern { background: #e0e7ff; color: #3730a3; }
+.cp-geprueft { background: #dcfce7; color: #166534; }
 .cp-action .btn { padding: 0.2rem 0.6rem; font-size: 0.85rem; white-space: nowrap; }
 </style>
+{{ cp_point_style() }}
 {% endblock %}

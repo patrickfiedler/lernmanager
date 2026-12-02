@@ -5297,7 +5297,8 @@ def get_student_checkpoint_overview(student_id):
                    st.klasse_id      AS klasse_id,
                    ca.id             AS attempt_id,
                    ca.score, ca.teacher_score, ca.reviewed_at, ca.timestamp,
-                   ca.student_feedback, ca.question_scores_json
+                   ca.student_feedback, ca.question_scores_json,
+                   ca.question_scores_manual_json
             FROM student_task st
             JOIN task t     ON t.id = st.task_id
             JOIN subtask sub ON sub.task_id = t.id
@@ -5643,9 +5644,14 @@ def checkpoint_review_status(attempt):
 
     Deliberately carries no timestamp -- students see THAT a session was checked,
     never when, so nobody can read a teacher's working hours off the page.
+
+    A hand-set question score counts as 'changed' (Patrick 2026-12-02): rescoring a
+    question rewrites `score` as well, so comparing the two numbers alone never saw it.
     """
     if not attempt.get('reviewed_at'):
         return 'unreviewed'
+    if json.loads(attempt.get('question_scores_manual_json') or '{}'):
+        return 'changed'
     return 'changed' if effective_checkpoint_score(attempt) != attempt['score'] else 'confirmed'
 
 
@@ -5920,6 +5926,20 @@ def bulk_correct_double_click_attempts(corrections, note, admin_id):
             """, (score, note, stamp, admin_id, int(attempt_id)))
             changed += cursor.rowcount
         return changed
+
+
+def mark_checkpoint_reviewed(attempt_id, admin_id):
+    """Mark one sitting reviewed, if it is not yet. Nothing else moves.
+
+    Re-scoring a question on one sitting counts as reviewing it (Patrick 2026-12-02):
+    the teacher goes through all questions then. Otherwise the student sees ✏️ under a
+    "noch nicht geprüft" banner. An earlier review keeps its stamp and reviewer.
+    """
+    with db_session() as conn:
+        conn.execute("""
+            UPDATE checkpoint_attempt SET reviewed_at = ?, reviewed_by = ?
+            WHERE id = ? AND reviewed_at IS NULL
+        """, (now_local(), admin_id, attempt_id))
 
 
 def bulk_mark_double_click_reviewed(attempt_ids, note, admin_id):

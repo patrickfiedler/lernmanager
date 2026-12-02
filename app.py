@@ -5009,6 +5009,10 @@ def _set_checkpoint_question_score(attempt, question_index, score, via='einzeln'
 
     models.update_checkpoint_attempt_scores(attempt['id'], scores, session_score,
                                             manual_scores=manual)
+    # One sitting re-scored = reviewed (Patrick 2026-12-02). Not the batch over one
+    # question: there the teacher has not looked at the sitting's other questions.
+    if via == 'einzeln':
+        models.mark_checkpoint_reviewed(attempt['id'], session['admin_id'])
     models.log_analytics_event(
         event_type='checkpoint_question_rescored', user_id=session['admin_id'],
         user_type='admin',
@@ -7548,6 +7552,8 @@ def _checkpoint_review(subtask, attempt):
     capped = {f['question_index'] for f in flags.values() if f['status'] == 'nachgeholt'
               and f.get('source') != 'teacher'}
 
+    marks = ({m['nr']: m for m in _checkpoint_point_marks(attempt)}
+             if attempt.get('question_scores_json') else {})
     rows = []
     for index, question in enumerate(questions):
         key = str(index)
@@ -7561,6 +7567,7 @@ def _checkpoint_review(subtask, attempt):
             'nr': index + 1,
             'text': question.get('text', ''),
             'points': score,
+            'mark': marks.get(index + 1),
             'why': (None if scores is None else
                     _checkpoint_question_points_text(None, False, answers, None, False)
                     if question.get('id') in excluded else
@@ -7772,7 +7779,8 @@ def student_checkpoints():
         attempt = ({'id': row['attempt_id'], 'score': row['score'],
                     'teacher_score': row['teacher_score'],
                     'checkpoint_id': row['checkpoint_id'],
-                    'question_scores_json': row['question_scores_json']}
+                    'question_scores_json': row['question_scores_json'],
+                    'question_scores_manual_json': row['question_scores_manual_json']}
                    if row['attempt_id'] else None)
         if attempt:
             score = models.effective_checkpoint_score(attempt)
@@ -7803,7 +7811,7 @@ def student_checkpoints():
             'score': score,
             # Points per question, not the session min() (2026-09-16); None for an
             # attempt from before question scores were stored.
-            'points': (_question_points(_counted_scores(attempt))
+            'points': (_checkpoint_point_marks(attempt)
                        if attempt and row['question_scores_json'] else None),
             'owed': owed.get(row['checkpoint_id'], []),
             'status': status,
@@ -8332,6 +8340,33 @@ def _question_points(scores):
     return [{'nr': int(k) + 1, 'points': v}
             for k, v in sorted(((k, v) for k, v in scores.items() if k.isdigit()),
                                key=lambda kv: int(kv[0]))]
+
+
+def _checkpoint_point_marks(attempt):
+    """Points per question as the student pages show them, each with what a teacher
+    did to it (Patrick 2026-12-02): [{'nr', 'points', 'edited', 'was', 'muted'}].
+
+    points -- what counts now (None = does not count)
+    edited -- ✏️: a teacher set this point by hand, or took the question out
+    was    -- the number that no longer counts, shown struck through; None if nothing to strike
+    muted  -- greyed out: the question does not count (now)
+
+    Needs a stored breakdown; callers check question_scores_json first.
+    """
+    raw = json.loads(attempt['question_scores_json'])
+    counted = _counted_scores(attempt)
+    manual = json.loads(attempt.get('question_scores_manual_json') or '{}')
+    marks = []
+    for mark in _question_points(counted):
+        key = str(mark['nr'] - 1)
+        # Taken out for everyone: stored number still there, but it no longer counts.
+        taken_out = raw.get(key) is not None and mark['points'] is None
+        mark['was'] = raw.get(key) if taken_out else None
+        mark['edited'] = taken_out or key in manual
+        # Grey for every "does not count", also an open report (no pencil: nobody acted yet).
+        mark['muted'] = mark['points'] is None
+        marks.append(mark)
+    return marks
 
 
 @app.route('/schueler/checkpoint/fertig', methods=['POST'])

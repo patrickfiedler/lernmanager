@@ -74,9 +74,36 @@ def test_per_question_points_replace_the_session_minimum(data, client):
         data["student_id"], data["checkpoint_id"], data["task_id"], "quiz", "kern",
         score=0, attempt_count=3, hint_count=0, quiz_snapshot_json=json.dumps(QUIZ),
         session_uid="sess-q", question_scores_json=json.dumps({"0": 3, "1": 3, "2": 0}))
-    body = " ".join(_get(client, data).split())
+    body = _text(_get(client, data))
     assert "Punkte je Frage: F1 3 · F2 3 · F3 0" in body
     assert "0 von 3 Punkten" not in body
+    assert "✏️" not in body                      # nothing hand-set, no pencil, no legend
+
+
+def _text(html):
+    """Page text without tags and with spaces collapsed, as a reader sees the line."""
+    import re
+    return " ".join(re.sub(r"<[^>]+>", "", html).replace("&nbsp;", " ").split())
+
+
+def test_a_hand_set_point_carries_a_pencil_and_the_legend(data, client):
+    """Patrick 2026-12-02: the student sees which points the teacher set."""
+    attempt_id = models.create_checkpoint_attempt(
+        data["student_id"], data["checkpoint_id"], data["task_id"], "quiz", "kern",
+        score=2, attempt_count=2, hint_count=0, quiz_snapshot_json=json.dumps(QUIZ),
+        session_uid="sess-m", question_scores_json=json.dumps({"0": 3, "1": 2, "2": 3}))
+    models.update_checkpoint_attempt_scores(attempt_id, {"0": 3, "1": 3, "2": 3}, 3,
+                                            manual_scores={"1": 3})
+    body = _text(_get(client, data))
+    assert "F1 3 · F2 3✏️ · F3 3" in body
+    assert "✏️ = von deiner Lehrkraft gesetzt" in body
+
+
+def test_a_reviewed_sitting_carries_the_geprueft_badge(data, client):
+    attempt_id = _sit(data, score=3)
+    assert "✓ geprüft" not in _get(client, data)
+    models.set_checkpoint_teacher_review(attempt_id, None, "", "", 1)
+    assert "✓ geprüft" in _get(client, data)
 
 
 def test_the_teacher_override_is_what_the_student_reads(data, client):

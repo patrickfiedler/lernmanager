@@ -83,14 +83,14 @@ def test_unreviewed_session_says_so(checkpoint, client):
 def test_confirmed_review_is_shown_as_confirmed(checkpoint, client):
     models.set_checkpoint_teacher_review(checkpoint["attempt_id"], None, "", "", 1)
     html = _page(client, checkpoint)
-    assert "geprüft und bestätigt" in html
+    assert "alle Fragen geprüft und die Punkte bestätigt" in html
 
 
 def test_changed_review_shows_the_new_score_and_the_old_one(checkpoint, client):
     models.set_checkpoint_teacher_review(checkpoint["attempt_id"], 3, PRIVATE_NOTE,
                                          STUDENT_TEXT, 1)
     html = _page(client, checkpoint)
-    assert "geprüft und geändert" in html
+    assert "Fragen mit ✏️ hat sie neu bewertet" in html
     assert "3 von 3" in html
     assert STUDENT_TEXT in html
 
