@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import pytest
 import config
 import models
 
@@ -56,36 +57,38 @@ def _student_with_gate_and_criteria(app, tmp_path):
 
 
 def _post_passing_upload(client, student_id):
+    return _post_upload(client, student_id, BODY, "Abgabe-Alex.docx")
+
+
+def _post_upload(client, student_id, body, name):
     with client.session_transaction() as sess:
         sess["student_id"] = student_id
     return client.post(
         "/schueler/thema/testthema/aufgabe-1/abgabe-pruefen",
-        data={"file": (io.BytesIO(make_docx(BODY)), "Abgabe-Alex.docx")},
+        data={"file": (io.BytesIO(make_docx(body)), name)},
         content_type="multipart/form-data",
     )
 
 
-def test_passed_gate_returns_both_sources(app, client, tmp_path):
-    """The response has to carry the structural hits alongside llm_feedback --
-    the client can only merge what it receives."""
-    student_id, _, _, _ = _student_with_gate_and_criteria(app, tmp_path)
+def test_passed_gate_returns_content_hits_and_stores_the_name_check(app, client, tmp_path):
+    student_id, _, _, subtask_id = _student_with_gate_and_criteria(app, tmp_path)
     body = _post_passing_upload(client, student_id).get_json()
 
     assert body["passed"] is True
     assert len(body["matches"]) == 2, body["matches"]
     assert any("Fachraumregeln" in m for m in body["matches"])
-    assert body["llm_feedback"], "filename check runs on every passed graded gate"
+    stored = models.get_artifact_feedback(student_id, subtask_id)["feedback"]
+    assert [i["passed"] for i in stored] == [True]
 
 
-def test_passed_gate_reports_that_the_filename_was_checked(app, client, tmp_path):
-    """The client's own keyword check is a fallback. Without this flag it would stack
-    a second, looser filename line on top of the exact one -- and the two can disagree."""
+@pytest.mark.parametrize("body, passed", [(BODY, True), ("<w:p/>", False)])
+def test_wrong_name_is_a_warning_whether_the_content_passes_or_not(
+        app, client, tmp_path, body, passed):
     student_id, _, _, _ = _student_with_gate_and_criteria(app, tmp_path)
-    body = _post_passing_upload(client, student_id).get_json()
+    result = _post_upload(client, student_id, body, "falsch.docx").get_json()
 
-    assert body["filename_checked"] is True
-    assert sum(1 for i in body["llm_feedback"]
-               if i["criterion"].startswith("Dateiname")) == 1
+    assert result["passed"] is passed
+    assert result["warnings"][0].startswith("Benenne deine Datei so")
 
 
 def _source():
@@ -99,17 +102,17 @@ def test_client_merges_instead_of_choosing():
     box (fillFeedbackBox); the old two-column split is not used by the gate any more."""
     source = _source()
     assert "function gateOpenItems(" in source
-    assert len(re.findall(r"= gateOpenItems\(data, filenameItem\)", source)) == 1, \
+    assert len(re.findall(r"= gateOpenItems\(data\)", source)) == 1, \
         "one call in the shared gate body, pass and fail alike"
     assert "renderFeedbackSplit(allFeedbackItems" not in source
 
 
 def test_merge_keeps_gate_hits_first():
-    """Blocking gate points first, then the file name, then soft warnings -- and the
-    keyword fallback is dropped exactly when the server ran the exact check."""
+    """Blocking gate points first, then the soft warnings. The browser has no
+    filename check of its own: the server's is the only one."""
     source = _source()
-    fn = re.search(r"function gateOpenItems\(data, filenameItem\) \{(.*?)\n\}", source, re.S)
+    fn = re.search(r"function gateOpenItems\(data\) \{(.*?)\n\}", source, re.S)
     assert fn, "gateOpenItems not found"
     body = fn.group(1)
-    assert "!data.filename_checked && filenameItem" in body
-    assert body.index("data.details") < body.index("data.llm_feedback") < body.index("data.warnings")
+    assert body.index("data.details") < body.index("data.warnings")
+    assert "filenameItem" not in source

@@ -662,8 +662,6 @@ const forkAtPosition = { {% for pos, fg in fork_dot_positions.items() %}{{ pos }
 const gatePosition = {{ capstone_gate_position or 'null' }};
 const gatePassed = {{ 'true' if capstone_gate_passed else 'false' }};
 const artifactKeyword = {{ (graded_artifact.keyword if graded_artifact and graded_artifact.keyword else None) | tojson }};
-const inlineGateKeyword = {{ inline_gate_keyword | tojson }};
-const capstoneGateKeyword = {{ capstone_gate_keyword | tojson }};
 
 function toggleSubtask(position, checked) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
@@ -1034,17 +1032,11 @@ function markGatePassed(card) {
 }
 
 // Open points of one upload, as plain sentences for the card's feedback box:
-// blocking gate points first (quick fixes), then the file name, then soft warnings.
-// What is fine is not listed (Patrick 2026-11-29: one box, only what needs doing).
-// The client's keyword check is only a fallback for when the server did not run
-// the exact expected_filename check -- the two can disagree.
-function gateOpenItems(data, filenameItem) {
-    const items = (data.details || []).slice();
-    (data.llm_feedback || []).filter(i => !i.passed)
-        .forEach(i => items.push(i.hint || `${i.criterion}. ${i.note || ''}`.trim()));
-    if (!data.filename_checked && filenameItem && filenameItem.type === 'warn') items.push(filenameItem.text);
-    (data.warnings || []).forEach(w => items.push(w));
-    return items;
+// blocking gate points first (quick fixes), then the soft warnings, of which the
+// server puts the file name first. What is fine is not listed (Patrick 2026-11-29:
+// one box, only what needs doing).
+function gateOpenItems(data) {
+    return (data.details || []).concat(data.warnings || []);
 }
 
 // Smooth scroll to element on page load if hash is present
@@ -1192,8 +1184,8 @@ function adjustZoom(delta) {
 })();
 
 // --- Artifact gate cards (capstone + inline) ---
-/* One implementation, wired twice. The two cards differ only in their element ids
-   and their filename keyword; everything else -- upload, busy state, feedback
+/* One implementation, wired twice. The two cards differ only in their element ids;
+   everything else -- upload, busy state, feedback
    rendering, pass/fail styling -- is the same behaviour and used to be the same code
    twice. That duplication has already cost a production bug: the inline copy never
    read data.llm_feedback while the capstone copy did, so mid-topic gates silently
@@ -1207,7 +1199,7 @@ function adjustZoom(delta) {
    The old code restored the label only in its two failure branches, so a throw
    anywhere in the render left the button disabled with a frozen spinner and no way
    back except re-picking a file. */
-function wireGateCard(prefix, keyword) {
+function wireGateCard(prefix) {
     const fileInput = document.getElementById(prefix + '-file-input');
     const filenameSpan = document.getElementById(prefix + '-filename');
     const submitBtn = document.getElementById(prefix + '-submit-btn');
@@ -1232,12 +1224,6 @@ function wireGateCard(prefix, keyword) {
 
     submitBtn.addEventListener('click', function() {
         if (!fileInput.files[0] || LLMButton.isBusy(submitBtn)) return;
-        const filename = fileInput.files[0].name;
-        const filenameItem = keyword
-            ? (filename.toLowerCase().includes(keyword.toLowerCase())
-                ? { text: `Dateiname enthält „${keyword}“`, type: 'pass' }
-                : { text: `Dateiname sollte „${keyword}“ enthalten.`, type: 'warn' })
-            : null;
         resultDiv.style.display = 'none';
 
         const formData = new FormData();
@@ -1260,7 +1246,7 @@ function wireGateCard(prefix, keyword) {
             // previous one, and the service's hints for it are still to come.
             const card = submitBtn.closest('.gate-card');
             const box = card.querySelector('.ai-feedback-box');
-            box._gateItems = gateOpenItems(data, filenameItem);
+            box._gateItems = gateOpenItems(data);
             box._gateFailed = !data.passed;
             box._fb = (data.passed && data.ai_feedback === 'pending') ? { status: 'pending', hints: [] } : null;
             fillFeedbackBox(box);
@@ -1288,10 +1274,10 @@ function wireGateCard(prefix, keyword) {
 }
 
 {% if capstone_gate %}
-wireGateCard('gate', capstoneGateKeyword);
+wireGateCard('gate');
 {% endif %}
 {% if inline_gate %}
-wireGateCard('inline-gate', inlineGateKeyword);
+wireGateCard('inline-gate');
 {% endif %}
 
 {% if student and student.step_checkboxes and session.student_id %}

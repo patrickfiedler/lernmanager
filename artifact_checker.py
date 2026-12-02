@@ -18,7 +18,24 @@ from difflib import SequenceMatcher
 CHECKABLE_FORMATS = ('.pptx', '.odp', '.docx', '.odt', '.xlsx', '.sb3')
 
 
-def check_gate(file_bytes: bytes, filename: str, gate_config: dict, load_template=None) -> dict:
+def check_gate(file_bytes: bytes, filename: str, gate_config: dict, load_template=None,
+               expected_filename: str = None, student_vorname: str = '',
+               student_name: str = '') -> dict:
+    """All checks of one upload: the file's content, then its name.
+
+    The name check only advises: a miss becomes the first warning, never a failure.
+    With expected_filename the result carries the item as 'filename_check'.
+    """
+    result = _check_content(file_bytes, filename, gate_config, load_template)
+    if expected_filename:
+        item = check_filename(filename, expected_filename, student_vorname, student_name)
+        result['filename_check'] = item
+        if not item['passed']:
+            result['warnings'] = [item['hint']] + result.get('warnings', [])
+    return result
+
+
+def _check_content(file_bytes: bytes, filename: str, gate_config: dict, load_template=None) -> dict:
     """Dispatch to format-specific check. Fails closed on formats it cannot check.
 
     load_template(name) -> bytes|None resolves gate_config['template_material']

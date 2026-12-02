@@ -6153,7 +6153,6 @@ def student_klasse(slug):
     capstone_gate_passed = False
     capstone_gate_position = None
     capstone_gate_llm_feedback = None
-    capstone_gate_keyword = None
     if subtasks and subtasks[-1].get('artifact_gate_json'):
         last = subtasks[-1]
         try:
@@ -6164,9 +6163,6 @@ def student_klasse(slug):
             if capstone_gate_passed and last.get('graded_artifact_json'):
                 fb = models.get_artifact_feedback(student_id, last['id'])
                 capstone_gate_llm_feedback = fb['feedback'] if fb else None
-            if last.get('graded_artifact_json'):
-                ga = json.loads(last['graded_artifact_json'])
-                capstone_gate_keyword = ga.get('keyword')
         except (json.JSONDecodeError, TypeError):
             pass
 
@@ -6174,21 +6170,17 @@ def student_klasse(slug):
     inline_gate = None
     inline_gate_passed = False
     inline_gate_position = None
-    inline_gate_keyword = None
     inline_gate_llm_feedback = None
     if current_subtask and current_subtask.get('artifact_gate_json') and subtasks and current_subtask is not subtasks[-1]:
         try:
             inline_gate = json.loads(current_subtask['artifact_gate_json'])
             inline_gate_passed = bool(current_subtask.get('artifact_gate_passed'))
             inline_gate_position = subtasks.index(current_subtask) + 1
-            if current_subtask.get('graded_artifact_json'):
-                ga = json.loads(current_subtask['graded_artifact_json'])
-                inline_gate_keyword = ga.get('keyword')
-                # Mirrors the capstone card: each gate card owns the one persisted
-                # feedback display for its own checkpoint.
-                if inline_gate_passed:
-                    fb = models.get_artifact_feedback(student_id, current_subtask['id'])
-                    inline_gate_llm_feedback = fb['feedback'] if fb else None
+            # Mirrors the capstone card: each gate card owns the one persisted
+            # feedback display for its own checkpoint.
+            if inline_gate_passed and current_subtask.get('graded_artifact_json'):
+                fb = models.get_artifact_feedback(student_id, current_subtask['id'])
+                inline_gate_llm_feedback = fb['feedback'] if fb else None
         except (json.JSONDecodeError, TypeError, ValueError):
             pass
 
@@ -6273,9 +6265,7 @@ def student_klasse(slug):
                            inline_gate=inline_gate,
                            inline_gate_passed=inline_gate_passed,
                            inline_gate_position=inline_gate_position,
-                           inline_gate_keyword=inline_gate_keyword,
                            inline_gate_llm_feedback=inline_gate_llm_feedback,
-                           capstone_gate_keyword=capstone_gate_keyword,
                            student_path=student.get('lernpfad') if student else None,
                            unit_artifact_file=unit_artifact_file,
                            artifact_checkpoint_status=artifact_checkpoint_status,
@@ -6640,10 +6630,18 @@ def student_artifact_gate_check(slug, position):
     format_error = _artifact_format_error(filename, file_bytes)
     if format_error:
         return jsonify({'error': format_error}), 400
+    graded_raw = subtask.get('graded_artifact_json')
+    graded = (json.loads(graded_raw) if isinstance(graded_raw, str) else graded_raw) or {}
+    student = models.get_student(student_id) or {}
+    vorname = student.get('vorname', '')
     try:
-        result = artifact_checker.check_gate(file_bytes, filename,
-                                             _with_template_placeholders(gate_config, task['task_id']),
-                                             _template_loader(task['task_id']))
+        result = artifact_checker.check_gate(
+            file_bytes, filename,
+            _with_template_placeholders(gate_config, task['task_id']),
+            _template_loader(task['task_id']),
+            expected_filename=graded.get('expected_filename'),
+            student_vorname=vorname,
+            student_name=f"{vorname} {student.get('nachname', '')}".strip())
     except Exception as e:
         return jsonify({'error': f'Datei konnte nicht gelesen werden: {e}'}), 400
 
@@ -6678,28 +6676,20 @@ def student_artifact_gate_check(slug, position):
                 metadata={'student_task_id': task['id']}
             )
 
-    # Filename check is deterministic and runs on a passed gate. No direct LLM call:
-    # AI feedback on artifacts goes only through the grading service (m920x).
-    if result['passed']:
-        graded_raw = subtask.get('graded_artifact_json')
-        if graded_raw:
-            graded = json.loads(graded_raw) if isinstance(graded_raw, str) else graded_raw
-            student = models.get_student(student_id)
-            full_name = f"{student['vorname']} {student['nachname']}" if student else ''
-
-            level2 = _build_level2_feedback(
-                graded, filename, (student or {}).get('vorname', ''), full_name)
-            if level2['feedback']:
-                models.save_artifact_feedback(student_id, subtask['id'], level2['feedback'])
-                result['llm_feedback'] = level2['feedback']
-            result['filename_checked'] = level2['filename_checked']
-            skipped = _queue_ai_feedback(student_id, task, klasse, subtask, graded, filename, file_bytes)
-            if skipped is None:
-                result['ai_feedback'] = 'pending'
-            elif _in_student_preview():
-                # Staff only: why nothing was sent. Students see nothing (request
-                # 2026-11-29-grading-with-llm-ki-rueckmeldung-auch-fuer-vorschau-...).
-                result['ai_feedback_skipped'] = skipped
+    # The name check is stored for passed uploads, so its hint survives a reload.
+    # No direct LLM call: AI feedback on artifacts goes only through the grading
+    # service (m920x).
+    filename_check = result.pop('filename_check', None)
+    if result['passed'] and graded:
+        if filename_check:
+            models.save_artifact_feedback(student_id, subtask['id'], [filename_check])
+        skipped = _queue_ai_feedback(student_id, task, klasse, subtask, graded, filename, file_bytes)
+        if skipped is None:
+            result['ai_feedback'] = 'pending'
+        elif _in_student_preview():
+            # Staff only: why nothing was sent. Students see nothing (request
+            # 2026-11-29-grading-with-llm-ki-rueckmeldung-auch-fuer-vorschau-...).
+            result['ai_feedback_skipped'] = skipped
 
     return jsonify(result)
 
@@ -6846,18 +6836,10 @@ def _build_level2_feedback(graded, filename, vorname, full_name):
     """
     feedback = []
     expected_filename = graded.get('expected_filename')
-    filename_checked = bool(expected_filename and filename)
-    if filename_checked:
+    if expected_filename and filename:
         feedback.append(artifact_checker.check_filename(filename, expected_filename, vorname, full_name))
 
-    return {
-        'feedback': feedback,
-        'llm_disabled': True,
-        # The client runs its own loose "filename contains the keyword" check as a
-        # fallback. Tell it when the exact expected_filename check already ran, so the
-        # two do not stack -- they can even disagree (keyword present, exact name wrong).
-        'filename_checked': filename_checked,
-    }
+    return {'feedback': feedback, 'llm_disabled': True}
 
 
 def _artifact_file_details(unit_artifact_file, subtasks, student, klasse, task_id=None):

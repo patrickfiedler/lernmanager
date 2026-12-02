@@ -57,9 +57,9 @@ def test_gate_check_runs_filename_check_and_never_the_llm(app, client, tmp_path,
     assert resp.status_code == 200
     body = resp.get_json()
     assert body["passed"] is True
-    assert body.get("llm_feedback"), "filename check should still run when LLM feedback is disabled"
-    assert len(body["llm_feedback"]) == 1
-    item = body["llm_feedback"][0]
+    stored = models.get_artifact_feedback(student_id, subtask_id)["feedback"]
+    assert len(stored) == 1, "filename check should still run when LLM feedback is disabled"
+    item = stored[0]
     assert item["source"] == "deterministic"
     assert item["passed"] is True
 
