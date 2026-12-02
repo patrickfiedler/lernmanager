@@ -44,6 +44,7 @@
 !/import_task.py
 !/inline_images.py
 !/key_combos.py
+!/file_names.py
 !/uebung.py
 !/export_mbi.py
 !/permissions.py

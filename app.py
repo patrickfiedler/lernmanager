@@ -37,6 +37,7 @@ import feedback_sender
 from permissions import admin_required, staff_required
 import permissions
 import inline_images
+import file_names
 import key_combos
 import checkpoint_questions
 import grading_window
@@ -90,7 +91,8 @@ def markdown_filter(text, materials=None):
     text = uebung.mit_platzhalter(normalize_markdown_lists(text))
     extensions = ['nl2br', 'fenced_code', 'tables', 'sane_lists',
                   inline_images.InlineImageExtension(_inline_image_resolver(materials)),
-                  key_combos.KeyComboExtension(config.KEY_COMBO_MODIFIERS)]
+                  key_combos.KeyComboExtension(config.KEY_COMBO_MODIFIERS),
+                  file_names.FileNameExtension()]
     html = md.markdown(text, extensions=extensions, tab_length=3)
     return Markup(html)
 

@@ -1,0 +1,78 @@
+/* Folders and file names in authored Markdown (file_names.py). Own file because
+   the print view needs it without style.css. Load after style.css. */
+
+.md-typ-word       { --typ: #2563eb; --icon: url(../icons/file-word.svg); }
+.md-typ-powerpoint { --typ: #ea580c; --icon: url(../icons/file-powerpoint.svg); }
+.md-typ-excel      { --typ: #16a34a; --icon: url(../icons/file-excel.svg); }
+.md-typ-pdf        { --typ: #dc2626; --icon: url(../icons/file-pdf.svg); }
+.md-typ-zip        { --typ: #6b7280; --icon: url(../icons/file-zipper.svg); }
+.md-typ-image      { --typ: #6b7280; --icon: url(../icons/file-image.svg); }
+.md-typ-video      { --typ: #6b7280; --icon: url(../icons/file-video.svg); }
+.md-typ-audio      { --typ: #6b7280; --icon: url(../icons/file-audio.svg); }
+
+/* The icon is drawn, not text: marking and copying a name leaves it out. */
+code.md-datei::before,
+.md-dateiicon::before {
+    content: "";
+    display: inline-block;
+    width: 0.9em;
+    height: 1.1em;
+    vertical-align: -0.18em;
+    margin-right: 0.35em;
+    background: var(--icon) center / contain no-repeat;
+}
+
+/* inline-block: a name moves to the next line as a whole and breaks only when
+   it is wider than the line itself. */
+code.md-datei,
+code.md-ordnerpfad {
+    display: inline-block;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+    padding: 0 0.45rem;
+    border-radius: 6px;
+    font-size: 1em;
+}
+
+/* The full border carries the type: with red-green weakness the orange fill
+   hardly differs from the folder yellow. */
+code.md-datei {
+    background: #fff;
+    background: color-mix(in srgb, var(--typ) 12%, #fff);
+    border: 1.5px solid var(--typ);
+    font-family: 'SF Mono', Monaco, 'Courier New', monospace;
+}
+
+code.md-ordnerpfad,
+pre.md-ordner {
+    background: #fef9e7;
+    border: 1px solid #f2d675;
+    font-family: inherit;
+}
+
+pre.md-ordner {
+    display: table;             /* as wide as the tree, not the page */
+    max-width: 100%;
+    padding: 0.75rem 1.25rem;
+    border-radius: 6px;
+    overflow-x: auto;
+    line-height: 1.8;
+}
+
+pre.md-ordner > code {
+    background: none;
+    padding: 0;
+    font-family: inherit;
+    font-size: 1em;
+}
+
+/* A name that is also a jump link to its material: text decoration does not
+   reach into an inline-block. */
+.material-ref code.md-datei { text-decoration: underline dotted; }
+
+@media print {
+    code.md-datei, code.md-ordnerpfad, pre.md-ordner, code.md-datei::before, .md-dateiicon::before {
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+    }
+}
