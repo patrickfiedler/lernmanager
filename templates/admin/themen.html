@@ -79,6 +79,10 @@
                     <a href="{{ url_for('admin_thema_detail', task_id=task.id) }}" class="btn btn-sm btn-secondary">Bearbeiten</a>
                     {% endif %}
                     <a href="{{ url_for('admin_thema_drucken', task_id=task.id) }}" target="_blank" class="btn btn-sm btn-secondary" title="Aufgabenblatt drucken">🖨</a>
+                    <form method="POST" action="{{ url_for('admin_thema_vorschau', task_id=task.id) }}" style="display: inline;">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <button type="submit" class="btn btn-sm btn-secondary" title="Als Schüler ansehen (mit meinem Vorschau-Schüler)">👁</button>
+                    </form>
                 </td>
             </tr>
             {% endfor %}

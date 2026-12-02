@@ -2157,6 +2157,15 @@ def is_preview_student_of(student_id, admin_id):
     return row is not None
 
 
+def get_preview_klasse_id(student_id, admin_id):
+    """The class of a sandbox student that is linked to its owner, or None."""
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT sk.klasse_id FROM student_klasse sk JOIN klasse_lehrer kl ON kl.klasse_id = sk.klasse_id "
+            "WHERE sk.student_id = ? AND kl.admin_id = ? ORDER BY sk.klasse_id", (student_id, admin_id)).fetchone()
+    return row['klasse_id'] if row else None
+
+
 def get_or_create_preview_student(admin_id, admin_username):
     """The sandbox student of this staff account; returns its id.
 

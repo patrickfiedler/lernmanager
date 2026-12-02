@@ -793,10 +793,28 @@ def admin_vorschau_schueler():
     return _start_preview(student)
 
 
-def _start_preview(student):
+@app.route('/admin/thema/<int:task_id>/vorschau', methods=['POST'])
+@staff_required
+def admin_thema_vorschau(task_id):
+    """One click from a topic to its student page: assign it to the own sandbox
+    student ('reopen' keeps earlier progress there) and start the preview. Every
+    staff account sees every topic, so task_id needs no scoping."""
+    if not models.get_task(task_id):
+        abort(404)
+    staff = permissions.current_staff()
+    student_id = models.get_or_create_preview_student(staff['id'], staff['username'])
+    klasse_id = models.get_preview_klasse_id(student_id, staff['id'])
+    models.assign_task_to_student(student_id, klasse_id, task_id, on_existing='reopen')
+    # The assigned topic is now the active one -- possibly the Seilbahn twin.
+    topic = models.get_student_task(student_id, klasse_id)
+    return _start_preview(models.get_student(student_id),
+                          url_for('student_klasse', slug=topic_slug(topic)))
+
+
+def _start_preview(student, target=None):
     session.update(student_id=student['id'], student_name=student['vorname'],
                    student_username=student['username'], preview_student_id=student['id'])
-    return redirect(url_for('student_dashboard'))
+    return redirect(target or url_for('student_dashboard'))
 
 
 @app.route('/vorschau/beenden')

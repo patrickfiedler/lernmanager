@@ -124,3 +124,27 @@ def test_promote_student_to_teacher(app, setup):
 
     assert models.promote_student_to_teacher('maxmuster')[0] is None   # no student by that name now
     assert models.promote_student_to_teacher('maxmuster.vorschau')[0] is None  # sandbox
+
+
+@pytest.mark.parametrize("role", ["admin", "teacher"])
+def test_topic_preview_assigns_to_own_sandbox_and_opens_topic(app, setup, role):
+    models.create_admin("staff", "testpass", role=role)
+    staff = models.verify_admin("staff", "testpass")
+    client = app.test_client()
+    with client.session_transaction() as sess:
+        sess["admin_id"] = staff['id']
+    other = models.create_task("Thema B", "", "", "MBI", "7", "pflicht")
+    models.create_subtask(other, "### Zwei", reihenfolge=0)
+
+    # Twice around: the second visit to Thema A has to reopen it, not duplicate it.
+    for task_id, slug in [(setup['task'], "thema-a"), (other, "thema-b"), (setup['task'], "thema-a")]:
+        resp = client.post(f"/admin/thema/{task_id}/vorschau")
+        assert resp.headers['Location'].endswith(f"/schueler/thema/{slug}")
+        assert client.get(resp.headers['Location']).status_code == 200
+
+    with client.session_transaction() as sess:
+        sandbox = sess['preview_student_id']
+    assert models.is_preview_student_of(sandbox, staff['id'])
+    klasse = models.get_preview_klasse_id(sandbox, staff['id'])
+    assert len(models.get_all_student_tasks(sandbox, klasse)) == 2
+    assert client.post("/admin/thema/99999/vorschau").status_code == 404
