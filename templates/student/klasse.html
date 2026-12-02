@@ -409,56 +409,10 @@
             </div>
             {% endif %}
 
-            <!-- Completion zone: checkbox (left) + optional KI-Check (right) -->
+            <!-- Completion zone -->
             {% if active_subtask and not task.fertig %}
             {# Einführung is read, not done -- the checkbox means something different there. #}
             {% set complete_label = 'Ich habe das gelesen und verstanden! ✓ In der nächsten Aufgabe beginnst du mit der Arbeit.' if active_subtask.get('is_intro') else 'Ich habe das geschafft! ✓' %}
-            {% if graded_artifact %}
-            <div id="completion-zone" class="task-complete {% if active_subtask.fertig_wenn %}has-fertig-wenn{% endif %} has-artifact">
-                <!-- Left: completion checkbox -->
-                <div class="task-complete-left" onclick="document.getElementById('subtask-checkbox-{{ active_subtask.id }}').click()">
-                    <input type="checkbox"
-                           id="subtask-checkbox-{{ active_subtask.id }}"
-                           class="subtask-checkbox"
-                           {% if active_subtask.erledigt %}checked{% endif %}
-                           onchange="toggleSubtask({{ current_index + 1 }}, this.checked)"
-                           onclick="event.stopPropagation()">
-                    <label for="subtask-checkbox-{{ active_subtask.id }}">{{ complete_label }}</label>
-                </div>
-                <!-- Right: KI artifact check -->
-                <div class="task-complete-right" onclick="event.stopPropagation()">
-                    <div class="artifact-upload-header">📎 KI-Check</div>
-                    <p class="artifact-completeness-hint">Die KI schaut nur: Ist alles da? Ob du alles richtig gemacht hast, prüft die Lehrkraft.</p>
-                    <div class="artifact-accepted-formats">Akzeptiert:
-                        {% for fmt in graded_artifact.get('format', []) %}<code>{{ fmt }}</code>{% if not loop.last %}, {% endif %}{% endfor %}
-                    </div>
-                    <p id="artifact-file-link" class="artifact-file-link" {% if not unit_artifact_file %}style="display:none;"{% endif %}>📄 Deine Datei: <a id="artifact-file-link-a" href="{{ url_for('download_student_artifact', student_id=student.id, task_id=task.task_id) }}">{{ unit_artifact_file.original_filename if unit_artifact_file else '' }}</a></p>
-                    <div class="artifact-file-row">
-                        <input type="file"
-                               id="artifact-file-input"
-                               class="artifact-file-input"
-                               accept="{{ graded_artifact.get('format', [])|join(',') }}"
-                               onchange="handleArtifactUpload({{ current_index + 1 }})">
-                        <label for="artifact-file-input" class="btn btn-secondary artifact-upload-btn">Datei auswählen</label>
-                        <span id="artifact-filename" class="artifact-filename"></span>
-                    </div>
-                    <div id="artifact-keyword-warning" class="artifact-keyword-warning" style="display:none;"></div>
-                    <details id="artifact-preview-details" style="display:none;" class="artifact-preview-details">
-                        <summary>Das sieht die KI: <span id="artifact-preview-filename"></span></summary>
-                        <div class="artifact-preview-notice">Dein Name und persönliche Daten wurden ersetzt.</div>
-                        <pre id="artifact-preview-text" class="artifact-preview-text"></pre>
-                    </details>
-                    <button id="artifact-feedback-btn"
-                            class="btn btn-primary artifact-feedback-btn"
-                            style="display:none;"
-                            onclick="requestArtifactFeedback({{ current_index + 1 }})">
-                        KI-Check starten →
-                    </button>
-                    <div id="artifact-checklist" class="artifact-checklist" style="display:none;"></div>
-                    <div id="artifact-status" class="artifact-status"></div>
-                </div>
-            </div>
-            {% else %}
             <div id="completion-zone" class="task-complete {% if active_subtask.fertig_wenn %}has-fertig-wenn{% endif %}" onclick="document.getElementById('subtask-checkbox-{{ active_subtask.id }}').click()">
                 <input type="checkbox"
                        id="subtask-checkbox-{{ active_subtask.id }}"
@@ -468,7 +422,6 @@
                        onclick="event.stopPropagation()">
                 <label for="subtask-checkbox-{{ active_subtask.id }}">{{ complete_label }}</label>
             </div>
-            {% endif %}
             {% endif %}
 
             <!-- Subtask Quiz Card (shown when subtask done but quiz pending) -->
@@ -661,7 +614,6 @@ const subtaskCount = {{ subtasks|length }};
 const forkAtPosition = { {% for pos, fg in fork_dot_positions.items() %}{{ pos }}: {{ fg.fork_group|tojson }}, {% endfor %} };
 const gatePosition = {{ capstone_gate_position or 'null' }};
 const gatePassed = {{ 'true' if capstone_gate_passed else 'false' }};
-const artifactKeyword = {{ (graded_artifact.keyword if graded_artifact and graded_artifact.keyword else None) | tojson }};
 
 function toggleSubtask(position, checked) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
@@ -824,165 +776,6 @@ function handleDotKeydown(event) {
 
         dots[nextIndex].focus();
     }
-}
-
-// --- Artifact upload flow ---
-
-let artifactPreviewText = '';
-let artifactPreviewFilename = '';
-
-function handleArtifactUpload(position) {
-    const fileInput = document.getElementById('artifact-file-input');
-    const file = fileInput.files[0];
-    if (!file) return;
-
-    document.getElementById('artifact-filename').textContent = file.name;
-    const kwWarning = document.getElementById('artifact-keyword-warning');
-    if (kwWarning) {
-        if (artifactKeyword && !file.name.toLowerCase().includes(artifactKeyword.toLowerCase())) {
-            kwWarning.textContent = `⚠️ Dateiname sollte „${artifactKeyword}“ enthalten.`;
-            kwWarning.style.display = '';
-        } else {
-            kwWarning.style.display = 'none';
-        }
-    }
-    document.getElementById('artifact-status').textContent = 'Wird gelesen …';
-    const feedbackBtn = document.getElementById('artifact-feedback-btn');
-    feedbackBtn.style.display = 'none';
-    feedbackBtn.textContent = 'KI-Check starten →';
-    feedbackBtn.disabled = false;
-    document.getElementById('artifact-checklist').style.display = 'none';
-    document.getElementById('artifact-preview-details').style.display = 'none';
-
-    const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
-    const formData = new FormData();
-    formData.append('file', file);
-
-    fetch(`/schueler/thema/${topicSlug}/aufgabe-${position}/artefakt/vorschau`, {
-        method: 'POST',
-        headers: {'X-CSRFToken': csrfToken},
-        body: formData,
-    })
-    .then(r => r.json())
-    .then(data => {
-        if (data.error) {
-            document.getElementById('artifact-status').textContent = '⚠️ ' + data.error;
-            return;
-        }
-        artifactPreviewText = data.preview_text;
-        artifactPreviewFilename = data.filename;
-        document.getElementById('artifact-preview-text').textContent = data.preview_text;
-        document.getElementById('artifact-preview-filename').textContent = data.filename;
-        document.getElementById('artifact-preview-details').style.display = '';
-        document.getElementById('artifact-preview-details').open = true;
-        document.getElementById('artifact-feedback-btn').style.display = '';
-        document.getElementById('artifact-status').textContent = '';
-        if (data.file_url) {
-            const linkEl = document.getElementById('artifact-file-link');
-            document.getElementById('artifact-file-link-a').href = data.file_url;
-            document.getElementById('artifact-file-link-a').textContent = data.filename;
-            linkEl.style.display = '';
-        }
-    })
-    .catch(() => {
-        document.getElementById('artifact-status').textContent = '⚠️ Fehler beim Lesen der Datei.';
-    });
-}
-
-function requestArtifactFeedback(position) {
-    const btn = document.getElementById('artifact-feedback-btn');
-    const statusEl = document.getElementById('artifact-status');
-    btn.disabled = true;
-    btn.innerHTML = '<span class="llm-spinner" aria-hidden="true"></span>' +
-                    '<span class="llm-busy-label">🤖 KI prüft dein Dokument …</span>';
-    statusEl.textContent = '';
-
-    // Server budget for a full checklist is 60s (config.LLM_ARTIFACT_TIMEOUT), so
-    // the client window sits above it -- but it must exist: without one, a hung
-    // request fires neither .then nor .catch and the button stays disabled forever.
-    LLMButton.postJSON(`/schueler/thema/${topicSlug}/aufgabe-${position}/artefakt/feedback`,
-        {text: artifactPreviewText, filename: artifactPreviewFilename},
-        {timeoutMs: 90000})
-    .then(data => {
-        statusEl.textContent = '';
-        btn.textContent = 'Erneut prüfen →';
-        btn.disabled = false;
-        if (!data.ok) {
-            btn.textContent = 'KI-Check starten →';
-            statusEl.textContent = '⚠️ ' + data.message;
-            return;
-        }
-        if (data.error) {
-            statusEl.textContent = '⚠️ ' + data.error;
-            return;
-        }
-        if (data.rate_limited) {
-            statusEl.innerHTML = '⏰ Du hast heute schon 10 Mal geprüft. Warte eine Stunde — dann kannst du wieder prüfen.';
-        } else if (data.llm_disabled) {
-            statusEl.textContent = 'ℹ️ KI-Feedback ist für diese Klasse nicht aktiviert.';
-        } else if (data.checks_remaining !== undefined && data.checks_remaining <= 3 && data.checks_remaining > 0) {
-            statusEl.textContent = `Noch ${data.checks_remaining} Check${data.checks_remaining === 1 ? '' : 's'} in dieser Stunde übrig.`;
-        }
-        // Filename check can still produce feedback even when LLM is off/rate-limited;
-        // only show the "couldn't evaluate" error when that's not the explanation.
-        if ((data.feedback && data.feedback.length) || (!data.rate_limited && !data.llm_disabled)) {
-            renderArtifactChecklist(data.feedback, data.extracted_text);
-        } else {
-            document.getElementById('artifact-checklist').style.display = 'none';
-        }
-    });
-}
-
-function renderFeedbackSplit(feedback) {
-    if (!feedback || !feedback.length) return '';
-    const good = feedback.filter(item => item.passed);
-    const bad = feedback.filter(item => !item.passed);
-    const row = item => `<div class="feedback-row">
-        <span class="feedback-icon">${item.passed ? '✅' : (item.severity === 'warn' ? '⚠️' : '❌')}</span>
-        <div class="feedback-body">
-            <div class="feedback-title">${escapeHtml(item.criterion)}</div>
-            ${item.note ? `<div class="feedback-note">💬 ${escapeHtml(item.note)}${item.source !== 'deterministic' ? ' <span class="feedback-src">✨ KI</span>' : ''}</div>` : ''}
-        </div>
-    </div>`;
-    // The two columns are not mirror images, so their empty states are not either.
-    // "Hier gibt's noch was zu tun" is meant to empty out -- when it does the column
-    // goes away entirely and the green panel takes the full width; that structural
-    // change IS the success signal, and a stronger one than an empty red column.
-    // "Gut so" empty means "not yet", a starting state, so it stays and says where to
-    // look. Both used to render "-", and students read the empty red half as
-    // "something is missing but the site won't tell me what" -- an absence of problems
-    // and an absence of information had the same glyph.
-    const BAD_LABEL = "Hier gibt's noch was zu tun";
-    const col = (title, items, cls) => `<div class="feedback-col ${cls}">
-        ${title ? `<div class="feedback-col-title">${title}</div>` : ''}
-        ${items.length ? items.map(row).join('')
-                       : `<p class="feedback-empty">Mögliche Verbesserungen stehen unter „${BAD_LABEL}“.</p>`}
-    </div>`;
-    const header = feedback.some(item => item.source !== 'deterministic') ? 'KI-Feedback:' : 'Prüfung:';
-    // No column title in single-column mode: "✅ Gut so" labels a column against its
-    // counterpart, and there is no counterpart left to contrast it with.
-    const allDone = bad.length === 0;
-    const cols = allDone ? col('', good, 'good')
-                         : col('✅ Gut so', good, 'good') + col('❌ ' + BAD_LABEL, bad, 'bad');
-    return `<div class="checklist-header">${header}</div>
-        <div class="feedback-split${allDone ? ' feedback-split--single' : ''}">${cols}</div>
-        <p style="font-size:0.8rem;color:#6b7280;margin-top:0.5rem;">Note wird von der Lehrkraft gesetzt.</p>`;
-}
-
-function renderArtifactChecklist(feedback, extractedText) {
-    const container = document.getElementById('artifact-checklist');
-    if (!feedback || feedback.length === 0) {
-        container.innerHTML = '<p style="color:#ef4444;">⚠️ KI konnte die Datei nicht auswerten. Bitte nochmal versuchen.</p>';
-        container.style.display = '';
-        return;
-    }
-    const transparencyBlock = extractedText ? `
-        <details style="margin-top:0.75rem; font-size:0.85rem;">
-            <summary style="color:#6b7280; cursor:pointer;">✨ Was die KI gesehen hat</summary>
-            <div style="background:#f8f9fa; border:1px solid #e5e7eb; border-radius:4px; padding:0.75rem; margin-top:0.25rem; font-family:monospace; white-space:pre-wrap; font-size:0.8rem; color:#374151; max-height:12rem; overflow-y:auto;">${escapeHtml(extractedText)}</div>
-        </details>` : '';
-    container.innerHTML = renderFeedbackSplit(feedback) + transparencyBlock;
-    container.style.display = '';
 }
 
 function escapeHtml(str) {

@@ -2,12 +2,7 @@
 the other.
 
 Reported by MBI 2026-08-30 from production: an upload that passed cleanly and produced
-six `matches` displayed none of them -- the "Gut so" column was empty. The two sources
-were mutually exclusive in the client (`if (data.llm_feedback...) ... else ...`), and
-llm_feedback practically always wins, because `_build_level2_feedback()` runs the
-deterministic filename check on every passed gate with a `graded_artifact`, regardless
-of the class's LLM toggle. Affected every unit carrying `artifact_gate` and
-`graded_artifact` at once, correct filename included.
+six `matches` displayed none of them, because the client chose between two result lists.
 """
 import io
 import json
@@ -99,12 +94,11 @@ def _source():
 def test_client_merges_instead_of_choosing():
     """Source-level guard: no Flask response reveals what the card rendered. Since
     2026-11-29 every upload result goes through gateOpenItems() into the card's one
-    box (fillFeedbackBox); the old two-column split is not used by the gate any more."""
+    box (fillFeedbackBox)."""
     source = _source()
     assert "function gateOpenItems(" in source
     assert len(re.findall(r"= gateOpenItems\(data\)", source)) == 1, \
         "one call in the shared gate body, pass and fail alike"
-    assert "renderFeedbackSplit(allFeedbackItems" not in source
 
 
 def test_merge_keeps_gate_hits_first():

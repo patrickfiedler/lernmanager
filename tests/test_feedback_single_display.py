@@ -78,14 +78,3 @@ def test_inline_card_renders_its_own_feedback_block(app, client, tmp_path):
     html = _page(client, _setup(app, tmp_path, 2))
     assert html.count("Enthaelt eine Einleitung") == 1
     assert ["Enthaelt eine Einleitung. Fehlt noch."] in _gate_items(html)
-
-
-def test_foldout_never_renders_the_flat_feedback_list(app, client, tmp_path):
-    """The flat renderer's signature markup, only ever emitted by the fold-out."""
-    html = _page(client, _setup(app, tmp_path, 1))
-    assert 'class="artifact-checklist" style="margin-top:0.75rem;"' not in html
-
-
-def test_foldout_flat_list_gone_for_inline_gate_too(app, client, tmp_path):
-    html = _page(client, _setup(app, tmp_path, 2))
-    assert 'class="artifact-checklist" style="margin-top:0.75rem;"' not in html

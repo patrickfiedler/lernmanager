@@ -6184,12 +6184,6 @@ def student_klasse(slug):
         except (json.JSONDecodeError, TypeError, ValueError):
             pass
 
-    # The ungated KI-check widget sent artifacts straight to the LLM (OVH). Removed
-    # 2026-11-28: AI feedback on artifacts goes only through the grading service on
-    # the m920x (decision in requests/2026-11-27-mbi-kl-6-unit-3-...). The template
-    # keeps its branch for when the service path shows feedback here.
-    graded_artifact = None
-
     ai_feedback = _ai_feedback_view(models.latest_feedback_for_topic(task['id']), subtasks, slug)
     # Opening the task the hints belong to = seen: the corner notice goes away.
     shown = current_subtask or next((s for s in subtasks if not s.get('erledigt')), None)
@@ -6256,7 +6250,6 @@ def student_klasse(slug):
                            quiz_bestanden=quiz_bestanden,
                            next_topic=next_topic,
                            queue_finished=queue_finished,
-                           graded_artifact=graded_artifact,
                            capstone_gate=capstone_gate,
                            capstone_gate_passed=capstone_gate_passed,
                            capstone_gate_position=capstone_gate_position,
@@ -6495,105 +6488,6 @@ def _unlink_material_files(pfade):
             os.remove(filepath)
 
 
-@app.route('/schueler/thema/<slug>/aufgabe-<int:position>/artefakt/vorschau', methods=['POST'])
-@student_required
-def student_artifact_preview(slug, position):
-    """Step 1: receive upload, extract text, return preview. No LLM, no DB write."""
-    student_id = session['student_id']
-    task, klasse = _resolve_student_topic(student_id, slug)
-    if not task:
-        return jsonify({'error': 'Thema nicht gefunden'}), 404
-
-    all_subtasks = models.get_student_subtask_progress(task['id'])
-    visible = models.get_visible_subtasks_for_student(student_id, klasse['id'], task['task_id'])
-    visible_ids = {s['id'] for s in visible}
-    subtasks = [st for st in all_subtasks if st['id'] in visible_ids]
-    subtask = _resolve_subtask_by_position(subtasks, position)
-    if not subtask:
-        return jsonify({'error': 'Aufgabe nicht gefunden'}), 404
-
-    graded = subtask.get('graded_artifact_json')
-    if not graded:
-        return jsonify({'error': 'Diese Aufgabe hat kein Artefakt-Feedback'}), 400
-    graded = json.loads(graded) if isinstance(graded, str) else graded
-    allowed_formats = [f.lower() for f in graded.get('format', [])]
-
-    f = request.files.get('file')
-    if not f or not f.filename:
-        return jsonify({'error': 'Keine Datei ausgewählt'}), 400
-
-    filename = f.filename
-    ext = ('.' + filename.rsplit('.', 1)[-1].lower()) if '.' in filename else ''
-    if ext not in artifact_processor.ACCEPTED_FORMATS:
-        return jsonify({'error': f'Format {ext} wird nicht unterstützt'}), 400
-    if allowed_formats and ext not in allowed_formats:
-        return jsonify({'error': f'Erwartet: {", ".join(allowed_formats)}'}), 400
-
-    raw_bytes = f.read()
-    format_error = _artifact_format_error(filename, raw_bytes)
-    if format_error:
-        return jsonify({'error': format_error}), 400
-    extract_bytes = artifact_processor.strip_pptx_metadata(raw_bytes) if ext == '.pptx' else raw_bytes
-
-    try:
-        extracted = artifact_processor.extract_artifact(extract_bytes, filename)
-    except Exception as e:
-        return jsonify({'error': f'Datei konnte nicht gelesen werden: {e}'}), 400
-
-    _save_artifact_file(student_id, task['task_id'], subtask['id'], raw_bytes, filename)
-
-    student = models.get_student(student_id)
-    full_name = f"{student['vorname']} {student['nachname']}" if student else ''
-    # Prepend filename so LLM can check naming criterion; anonymize together
-    anonymized = artifact_processor.anonymize(f"[Dateiname: {filename}]\n\n{extracted}", full_name, klasse['name'])
-
-    return jsonify({
-        'preview_text': anonymized,
-        'filename': filename,
-        'subtask_id': subtask['id'],
-        'file_saved': True,
-        'file_url': url_for('download_student_artifact', student_id=student_id, task_id=task['task_id']),
-    })
-
-
-@app.route('/schueler/thema/<slug>/aufgabe-<int:position>/artefakt/feedback', methods=['POST'])
-@student_required
-def student_artifact_feedback(slug, position):
-    """Step 2: receive the file name, run the filename check, store and return it."""
-    student_id = session['student_id']
-    task, klasse = _resolve_student_topic(student_id, slug)
-    if not task:
-        return jsonify({'error': 'Thema nicht gefunden'}), 404
-
-    all_subtasks = models.get_student_subtask_progress(task['id'])
-    visible = models.get_visible_subtasks_for_student(student_id, klasse['id'], task['task_id'])
-    visible_ids = {s['id'] for s in visible}
-    subtasks = [st for st in all_subtasks if st['id'] in visible_ids]
-    subtask = _resolve_subtask_by_position(subtasks, position)
-    if not subtask:
-        return jsonify({'error': 'Aufgabe nicht gefunden'}), 404
-
-    graded = subtask.get('graded_artifact_json')
-    if not graded:
-        return jsonify({'error': 'Keine Kriterienliste für diese Aufgabe'}), 400
-    graded = json.loads(graded) if isinstance(graded, str) else graded
-
-    student = models.get_student(student_id)
-    full_name = f"{student['vorname']} {student['nachname']}" if student else ''
-
-    body = request.get_json(silent=True) or {}
-    anonymized_text = body.get('text', '').strip()
-    filename = body.get('filename', '')
-    if not anonymized_text:
-        return jsonify({'error': 'Kein Text empfangen'}), 400
-
-    result = _build_level2_feedback(graded, filename, (student or {}).get('vorname', ''), full_name)
-    if result['feedback']:
-        models.save_artifact_feedback(student_id, subtask['id'], result['feedback'])
-
-    return jsonify({'feedback': result['feedback'], 'llm_disabled': True})
-
-
 @app.route('/schueler/thema/<slug>/aufgabe-<int:position>/abgabe-pruefen', methods=['POST'])
 @student_required
 def student_artifact_gate_check(slug, position):
@@ -6825,21 +6719,6 @@ def _get_criteria_for_path(graded_artifact, student_path):
         if graded_artifact.get(key):
             return graded_artifact[key]
     return []
-
-
-def _build_level2_feedback(graded, filename, vorname, full_name):
-    """Level 2 artifact feedback: the deterministic filename check only.
-
-    The direct LLM criteria call (OVH) was removed on 2026-11-28: AI feedback on
-    artifacts goes only through the grading service on the m920x. Quiz and
-    checkpoint free text keep their own LLM path.
-    """
-    feedback = []
-    expected_filename = graded.get('expected_filename')
-    if expected_filename and filename:
-        feedback.append(artifact_checker.check_filename(filename, expected_filename, vorname, full_name))
-
-    return {'feedback': feedback, 'llm_disabled': True}
 
 
 def _artifact_file_details(unit_artifact_file, subtasks, student, klasse, task_id=None):
@@ -9141,8 +9020,6 @@ def get_current_user_info():
 # JS saw no error message at all and the page just went quiet. A 65 MB
 # photo-heavy .pptx did exactly this.
 _JSON_UPLOAD_ENDPOINTS = frozenset({
-    'student_artifact_preview',
-    'student_artifact_feedback',
     'student_artifact_gate_check',
 })
 

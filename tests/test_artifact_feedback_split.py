@@ -1,6 +1,6 @@
 """The deterministic filename check runs on every artifact upload, and no upload
 reaches the LLM directly: AI feedback on artifacts goes only through the grading
-service on the m920x (removed 2026-11-28, see _build_level2_feedback() in app.py).
+service on the m920x (removed 2026-11-28, see _queue_ai_feedback() in app.py).
 """
 import io
 import json
@@ -62,22 +62,3 @@ def test_gate_check_runs_filename_check_and_never_the_llm(app, client, tmp_path,
     item = stored[0]
     assert item["source"] == "deterministic"
     assert item["passed"] is True
-
-
-def test_standalone_feedback_llm_disabled_still_checks_filename(app, client, tmp_path):
-    student_id, klasse_id, task_id, subtask_id = _student_with_graded_gate(app, tmp_path)
-
-    with client.session_transaction() as sess:
-        sess["student_id"] = student_id
-
-    resp = client.post(
-        "/schueler/thema/testthema/aufgabe-1/artefakt/feedback",
-        json={"text": "Anonymisierter Text der Abgabe.", "filename": "Abgabe-Alex.txt"},
-    )
-    assert resp.status_code == 200
-    body = resp.get_json()
-    assert body["llm_disabled"] is True
-    assert body["feedback"], "filename check should still run when LLM feedback is disabled"
-    assert len(body["feedback"]) == 1
-    assert body["feedback"][0]["source"] == "deterministic"
-

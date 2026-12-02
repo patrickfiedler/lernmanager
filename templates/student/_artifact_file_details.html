@@ -11,8 +11,7 @@
         <p>⚠️ Nicht mehr erfüllt: {% for cp in no_longer_ok %}Aufgabe {{ cp.position | aufgabe_label(subtasks) }}{% if not loop.last %}, {% endif %}{% endfor %}</p>
         {% endif %}
         {# Feedback is NOT repeated here: the gate card above owns the one
-           persisted feedback display (#capstone-gate-feedback / #inline-gate-feedback),
-           rendered by renderFeedbackSplit. This fold-out showed the same data a
+           persisted feedback display (.ai-feedback-box). This fold-out showed the same data a
            third time, in the pre-unification flat style. The criteria list below
            still earns its place -- it is what *will* be checked, shown when no
            graded feedback exists yet. #}
