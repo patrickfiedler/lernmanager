@@ -66,9 +66,13 @@ pre.md-ordner > code {
     font-size: 1em;
 }
 
-/* A name that is also a jump link to its material: text decoration does not
-   reach into an inline-block. */
-.material-ref code.md-datei { text-decoration: underline dotted; }
+/* A name that is also a jump link to its material looks like every other file
+   box, clickable all the same: the blue word "Materialien" is the signpost, and
+   colour here means file type. (The link's underline does not reach into an
+   inline-block.) */
+.material-ref code.md-datei { color: var(--gray-900); }
+.step-done .material-ref code.md-datei { color: #4b5563; }
+.material-ref:focus-visible code.md-datei { outline: 2px solid #3b82f6; outline-offset: 2px; }
 
 @media print {
     code.md-datei, code.md-ordnerpfad, pre.md-ordner, code.md-datei::before, .md-dateiicon::before {
