@@ -1435,6 +1435,9 @@ wireGateCard('inline-gate', inlineGateKeyword);
         // Row layout is [number] [box] [text]. The step's own content has to
         // live in one element or flex would treat every text node as a column.
         li.parentElement.classList.add('step-list');
+        // The drawn numbers are a CSS counter, which ignores <ol start>: a list
+        // split by an info box or the [uebung] mark would begin at 1 again.
+        li.parentElement.style.counterReset = `step ${li.parentElement.start - 1}`;
         const text = document.createElement('span');
         text.className = 'step-text';
         while (li.firstChild) text.appendChild(li.firstChild);
