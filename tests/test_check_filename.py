@@ -90,3 +90,22 @@ def test_expected_authored_with_extension_still_matches_the_stem():
     """conventions.md says author a stem, but one carrying the extension used to fail
     against a filename it otherwise matched exactly."""
     assert check_filename("meine-fachraumregeln.docx", "meine-fachraumregeln.docx")["passed"] is True
+
+
+# Templates are named "vorlage-<target name>" (MBI, 2026-12-02): the target is
+# contained, but the student has not renamed the file yet.
+def test_leftover_template_prefix_gets_its_own_hint():
+    item = check_filename("Vorlage-1-startklar.docx", "1-startklar")
+
+    assert item["passed"] is False
+    assert item["hint"].startswith("Lösche „vorlage-“ aus dem Dateinamen.")
+
+
+def test_wrong_name_with_template_prefix_gets_the_full_rename_hint():
+    item = check_filename("vorlage-3-schulweg.xlsx", "1-startklar")
+
+    assert item["hint"].startswith("Benenne deine Datei so")
+
+
+def test_expected_name_containing_the_prefix_is_exempt():
+    assert check_filename("meine-briefvorlage-neu.docx", "briefvorlage-neu")["passed"] is True

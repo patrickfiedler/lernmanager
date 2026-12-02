@@ -78,7 +78,11 @@ def check_filename(filename: str, expected_filename: str, student_vorname: str =
     expected_cmp = expected.strip()
     if ext and expected_cmp.lower().endswith(ext.lower()):
         expected_cmp = expected_cmp[:-len(ext)]
-    passed = expected_cmp.lower() in stem.strip().lower()
+    contained = expected_cmp.lower() in stem.strip().lower()
+    # MBI templates are called "vorlage-<target name>", so containment alone lets an
+    # untouched template name pass. A target that itself says "vorlage-" is exempt.
+    leftover = 'vorlage-' in stem.lower() and 'vorlage-' not in expected_cmp.lower()
+    passed = contained and not leftover
     # Show the name the student should end up with, extension included -- they
     # compare against a whole filename, not a stem, so spelling out "ohne
     # Dateiendung" only made the message harder to act on. expected_filename is
@@ -99,7 +103,9 @@ def check_filename(filename: str, expected_filename: str, student_vorname: str =
     # plus a version suffix, and the criterion has to describe what is actually tested.
     item = {'criterion': f'Dateiname enthält „{expected_display}“', 'passed': passed,
             'note': note, 'source': 'deterministic'}
-    if not passed:
+    if contained and leftover:
+        item['hint'] = f'Lösche „vorlage-“ aus dem Dateinamen. {note}'
+    elif not passed:
         # What to do, in one sentence: the upload card shows open points as one list
         # of hints, without the criterion/note split (Patrick 2026-11-29).
         item['hint'] = f'Benenne deine Datei so, dass „{expected_display}“ darin steht. {note}'
