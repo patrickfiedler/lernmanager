@@ -71,3 +71,6 @@ static/uploads/*
 # Python bytecode, anywhere.
 __pycache__/
 *.py[cod]
+
+# School network filter list (local only)
+schulnetz-blacklist.txt
