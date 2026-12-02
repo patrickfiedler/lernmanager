@@ -2965,6 +2965,43 @@ body.split-pane-active .container {
     display: none;
 }
 
+.qi-bins {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.75rem;
+}
+
+.qi-group {
+    flex: 1 1 10rem;
+    display: flex;
+    flex-direction: column;
+}
+
+.qi-group-name {
+    font-weight: 600;
+    margin-bottom: 0.25rem;
+}
+
+/* flex: 1 keeps the groups the same height, so a short one is as easy to hit. */
+.qi-bin {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    min-height: 6rem;
+    padding: 0.5rem;
+    border: 2px dashed var(--gray-300, #d1d5db);
+    border-radius: 0.375rem;
+    cursor: pointer;
+}
+
+.qi-bin.qi-over {
+    border-color: var(--primary);
+    background: #e0f2fe;
+}
+
 .qi-pool-label {
     margin-top: 0.75rem;
     color: var(--gray-500, #6b7280);

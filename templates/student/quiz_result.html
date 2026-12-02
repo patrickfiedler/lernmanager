@@ -51,7 +51,7 @@
         {% set q_idx = loop.index0|string %}
         {% set user_answer = antworten.get(q_idx, []) %}
 
-        {% if question.type in ['ordering', 'matching'] %}
+        {% if question.type in ['ordering', 'matching', 'categorize'] %}
         {# Deterministic types: show what was submitted, the tally, and -- only
            once it is wrong -- the solution. #}
         <div class="quiz-option selected {% if user_answer.correct %}text-success{% else %}text-danger{% endif %}" style="border-left: 4px solid {% if user_answer.correct %}var(--success-color, #28a745){% else %}var(--danger-color, #dc3545){% endif %}; padding-left: 1rem;">

@@ -1,4 +1,5 @@
-/* Renderer and answer reader for the `ordering` and `matching` question types.
+/* Renderer and answer reader for the `ordering`, `matching` and `categorize`
+ * question types.
  *
  * One module, four callers: the server-rendered quiz form (quiz.html) and the
  * three JS-driven pages (warmup, practice, checkpoint). Those four already
@@ -45,7 +46,7 @@
     }
 
     function supports(type) {
-        return type === 'ordering' || type === 'matching';
+        return type === 'ordering' || type === 'matching' || type === 'categorize';
     }
 
     function el(tag, className, text) {
@@ -223,9 +224,53 @@
     /* Without this a keyboard or screen-reader user tabs onto an anonymous
      * "button" and has no way to tell which row it is or what is in it. */
     function describeSlot(slot) {
+        if (slot.dataset.role === 'bin') {
+            var members = Array.prototype.map.call(slot.querySelectorAll('.qi-chip'),
+                function (c) { return c.dataset.text; });
+            slot.setAttribute('aria-label', 'Gruppe „' + slot.dataset.category + '“: '
+                + (members.join(', ') || 'noch leer'));
+            return;
+        }
         var occupant = slot.querySelector('.qi-chip');
         slot.setAttribute('aria-label', 'Zeile „' + slot.dataset.left + '“: '
             + (occupant ? 'zugeordnet: ' + occupant.dataset.text : 'noch leer'));
+    }
+
+    /* ---------- categorize ---------- */
+
+    /* Same pieces and gestures as matching; the only difference is that a group
+     * holds any number of chips. */
+    function renderCategorize(container, question, onChange) {
+        var wrap = el('div', 'qi-matching qi-categorize');
+
+        var bins = el('div', 'qi-bins');
+        (question.categories || []).forEach(function (name) {
+            var group = el('div', 'qi-group');
+            group.appendChild(el('div', 'qi-group-name', name));
+            var bin = el('div', 'qi-bin');
+            bin.dataset.role = 'bin';
+            bin.dataset.category = name;
+            makeDropTarget(bin, wrap, onChange);
+            describeSlot(bin);
+            group.appendChild(bin);
+            bins.appendChild(group);
+        });
+
+        var pool = el('div', 'qi-pool');
+        pool.dataset.role = 'pool';
+        (question.cards || []).forEach(function (text) {
+            pool.appendChild(chip(text, wrap, onChange));
+        });
+
+        wrap.appendChild(el('div', 'qi-pool-label', 'Zum Sortieren:'));
+        wrap.appendChild(pool);
+        wrap.appendChild(bins);
+        container.appendChild(wrap);
+        makeDropTarget(pool, wrap, onChange);
+
+        container.appendChild(el('p', 'text-muted qi-hint',
+            'Zieh jeden Baustein in seine Gruppe — oder wähle erst den Baustein aus, '
+            + 'dann die Gruppe (mit Tippen oder mit Tab und Enter).'));
     }
 
     function chip(text, wrap, onChange) {
@@ -318,7 +363,7 @@
         }
         node.removeAttribute('aria-pressed');
         [previous, target].forEach(function (n) {
-            if (n && n.dataset.role === 'slot') describeSlot(n);
+            if (n && (n.dataset.role === 'slot' || n.dataset.role === 'bin')) describeSlot(n);
         });
         flash(node);
         if (onChange) onChange();
@@ -326,7 +371,7 @@
 
     function dropTargetAt(wrap, e) {
         var found = null;
-        wrap.querySelectorAll('[data-role="slot"], [data-role="pool"]').forEach(function (candidate) {
+        wrap.querySelectorAll('[data-role="slot"], [data-role="bin"], [data-role="pool"]').forEach(function (candidate) {
             var box = candidate.getBoundingClientRect();
             if (e.clientX >= box.left && e.clientX <= box.right &&
                 e.clientY >= box.top && e.clientY <= box.bottom) found = candidate;
@@ -410,6 +455,7 @@
         container.classList.remove('qi-locked');
         if (question.type === 'ordering') renderOrdering(container, question, onChange);
         else if (question.type === 'matching') renderMatching(container, question, onChange);
+        else if (question.type === 'categorize') renderCategorize(container, question, onChange);
     }
 
     function getAnswer(container, question) {
@@ -419,6 +465,9 @@
                 function (row) { return row.dataset.text; });
         }
         var answer = {};
+        container.querySelectorAll('[data-role="bin"] .qi-chip').forEach(function (c) {
+            answer[c.dataset.text] = c.parentElement.dataset.category;
+        });
         container.querySelectorAll('[data-role="slot"]').forEach(function (slot) {
             var occupant = slot.querySelector('.qi-chip');
             if (occupant) answer[slot.dataset.left] = occupant.dataset.text;

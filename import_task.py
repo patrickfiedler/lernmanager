@@ -298,6 +298,20 @@ def _duplicate_errors(values, what):
     return []
 
 
+def _categorize_errors(q, label):
+    categories, items = q.get('categories'), q.get('items')
+    if (not isinstance(categories, list) or not 2 <= len(categories) <= 3
+            or not all(isinstance(c, str) and c.strip() for c in categories)):
+        return [f"{label} needs 'categories': 2 or 3 names"]
+    if not isinstance(items, list) or len(items) < 2:
+        return [f"{label} needs an 'items' list with at least 2 entries"]
+    if any(not isinstance(i, list) or len(i) != 2 or not isinstance(i[0], str) or not i[0].strip()
+           or type(i[1]) is not int or not 0 <= i[1] < len(categories) for i in items):
+        return [f"{label} every entry in 'items' must be [text, category number from 0]"]
+    return (_duplicate_errors(categories, f"{label} 'categories'")
+            + _duplicate_errors([i[0] for i in items], f"{label} 'items'"))
+
+
 def _validate_quiz(quiz, prefix="Quiz"):
     """Validate quiz JSON structure. Returns list of error strings."""
     errors = []
@@ -349,6 +363,8 @@ def _validate_quiz(quiz, prefix="Quiz"):
                     errors.extend(_duplicate_errors(
                         [p[1] for p in pairs] + list(distractors),
                         f"{label} (matching) right column (incl. distractors)"))
+            elif qtype == 'categorize':
+                errors.extend(_categorize_errors(q, f"{label} (categorize)"))
             elif qtype == 'multiple_choice':
                 if 'options' not in q or not isinstance(q['options'], list):
                     errors.append(f"{label} missing or invalid 'options'")

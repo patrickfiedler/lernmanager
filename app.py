@@ -7913,7 +7913,7 @@ def student_checkpoint_answer():
         # An ordering question always carries an order -- the shuffled one counts
         # as an answer. There is nothing the student could leave blank.
         is_empty = not isinstance(answer, list) or not answer
-    elif qtype == 'matching':
+    elif qtype in ('matching', 'categorize'):
         is_empty = not isinstance(answer, dict) or not answer
     else:
         is_empty = not answer

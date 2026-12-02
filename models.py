@@ -6831,6 +6831,9 @@ def _question_hash(q_def):
         parts.append(json.dumps(sorted(a.lower() for a in q_def.get('answers', []))))
     elif qtype == 'ordering':
         parts.append(json.dumps(q_def.get('items', []), ensure_ascii=False))
+    elif qtype == 'categorize':
+        parts.append(json.dumps(q_def.get('categories', []), ensure_ascii=False))
+        parts.append(json.dumps(q_def.get('items', []), ensure_ascii=False))
     elif qtype == 'matching':
         parts.append(json.dumps(q_def.get('pairs', []), ensure_ascii=False))
         parts.append(json.dumps(sorted(str(d) for d in q_def.get('distractors', [])), ensure_ascii=False))
