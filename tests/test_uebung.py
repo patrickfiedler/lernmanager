@@ -23,7 +23,6 @@ def _data(**aufgabe):
 @pytest.mark.parametrize('aenderung', [
     {'uebung': None},                                    # mark without field
     {'beschreibung': '1. Lies'},                         # field without mark
-    {'quiz': {'questions': [{'text': 'q', 'options': ['a', 'b'], 'correct': [0]}]}},
     {'uebung': {'questions': [{'type': 'short_answer', 'text': 'Warum?'}]}},
 ])
 def test_import_errors(db, aenderung):
@@ -35,6 +34,23 @@ def test_valid_import_and_export_round_trip(db):
     import_task.validate_task_structure(_data())
     task_id = import_task.import_task(_data())
     assert models.export_task_to_dict(task_id)['subtasks'][0]['uebung'] == {'questions': [FRAGE]}
+
+
+def test_uebung_and_quiz_on_the_same_aufgabe(app, client):
+    quiz = {'questions': [{'text': 'q', 'options': ['a', 'b'], 'correct': [0]}]}
+    import_task.validate_task_structure(_data(quiz=quiz))
+    klasse = models.create_klasse('6a')
+    task_id = import_task.import_task(_data(quiz=quiz))
+    sid = models.create_student('N', 'cem', 'cem', 'pw')
+    models.add_student_to_klasse(sid, klasse)
+    models.assign_task_to_student(sid, klasse, task_id)
+    with client.session_transaction() as sess:
+        sess['student_id'] = sid
+
+    page = client.get('/schueler/thema/alltag?aufgabe=1').get_data(as_text=True)
+    assert FRAGE['text'] in page
+    assert client.get('/schueler/thema/alltag/aufgabe-1/quiz').status_code == 200
+    assert models.get_subtasks(task_id)[0]['quiz_json']
 
 
 def test_mark_does_not_become_part_of_a_step(app):

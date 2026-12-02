@@ -48,8 +48,6 @@ def validate(sub, where, quiz_errors):
     errors = []
     if marken != 1:
         errors.append(f"{where}: 'uebung' braucht genau eine eigene Zeile {MARKE} in der Beschreibung")
-    if sub.get('quiz'):
-        errors.append(f"{where}: 'uebung' und 'quiz' zusammen sind nicht erlaubt")
     cfg = sub['uebung']
     fragen = cfg.get('questions') if isinstance(cfg, dict) else None
     if not isinstance(fragen, list) or not fragen or set(cfg) != {'questions'}:
