@@ -837,6 +837,7 @@ def init_db():
                 frage TEXT NOT NULL,  -- question text: an edited question starts empty
                 antwort TEXT NOT NULL,
                 zeit TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                richtig INTEGER,  -- migrate_099: graded types only, NULL = free text
                 FOREIGN KEY (student_id) REFERENCES student(id) ON DELETE CASCADE,
                 FOREIGN KEY (subtask_id) REFERENCES subtask(id) ON DELETE CASCADE
             );
@@ -4488,11 +4489,20 @@ def get_uebung_antworten(student_id, subtask_id, frage):
     return [r['antwort'] for r in rows]
 
 
-def add_uebung_antwort(student_id, subtask_id, frage, antwort):
+def add_uebung_antwort(student_id, subtask_id, frage, antwort, richtig=None):
     with db_session() as conn:
         conn.execute(
-            'INSERT INTO uebung_antwort (student_id, subtask_id, frage, antwort) VALUES (?, ?, ?, ?)',
-            (student_id, subtask_id, frage, antwort))
+            'INSERT INTO uebung_antwort (student_id, subtask_id, frage, antwort, richtig) '
+            'VALUES (?, ?, ?, ?, ?)', (student_id, subtask_id, frage, antwort, richtig))
+
+
+def get_uebung_ergebnisse(student_id, subtask_id, frage):
+    """The tries on a graded practice question as booleans, oldest first."""
+    with db_session() as conn:
+        rows = conn.execute(
+            'SELECT richtig FROM uebung_antwort WHERE student_id = ? AND subtask_id = ? '
+            'AND frage = ? ORDER BY id', (student_id, subtask_id, frage)).fetchall()
+    return [bool(r['richtig']) for r in rows]
 
 
 def toggle_student_subtask(student_task_id, subtask_id, erledigt):

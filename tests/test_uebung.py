@@ -4,6 +4,7 @@ import pytest
 import import_task
 import models
 import step_keys
+import uebung
 from app import markdown_filter
 
 FRAGE = {'type': 'short_answer', 'text': 'Warum ist das Gruppendruck?', 'musterloesung': 'Weil MUSTER.'}
@@ -74,3 +75,69 @@ def test_model_answer_only_after_own_answer_and_all_versions_kept(app, client):
     import_task.import_task(_data())  # a second import must not touch the first topic's answers
     models.delete_student(sid)
     assert models.get_uebung_antworten(sid, subtask_id, FRAGE['text']) == []
+
+
+# --- automatically graded types ---------------------------------------------
+
+ZUORDNEN = {'type': 'matching', 'text': 'Welches Diagramm?', 'rueckverweis': 'Lies S. 90.',
+            'pairs': [['Anteile', 'Kreis'], ['Verlauf', 'Linie']]}
+WAHL = {'text': 'Womit beginnt eine Formel?', 'options': ['=', '+'], 'correct': [0]}
+LUECKE = {'type': 'fill_blank', 'text': 'URL heißt ___.', 'answers': ['Adresse']}
+
+
+@pytest.mark.parametrize('frage', [
+    {'type': 'matching', 'text': 'x'},
+    {'type': 'long_answer', 'text': 'x'},
+    {'text': 'x', 'options': ['a'], 'correct': [0]},
+])
+def test_graded_question_errors(db, frage):
+    with pytest.raises(import_task.ValidationError, match='uebung'):
+        import_task.validate_task_structure(_data(uebung={'questions': [frage]}))
+
+
+@pytest.mark.parametrize('frage,antwort,richtig', [
+    (WAHL, [0], True), (WAHL, [0, 1], False), (WAHL, [7], None), (WAHL, [], None),
+    (LUECKE, ' adresse ', True), (LUECKE, 'Name', False), (LUECKE, '', None),
+    (ZUORDNEN, {'Anteile': 'Kreis', 'Verlauf': 'Linie'}, True), (ZUORDNEN, {}, None),
+])
+def test_pruefe(frage, antwort, richtig):
+    ergebnis = uebung.pruefe(frage, antwort)
+    assert (ergebnis if ergebnis is None else ergebnis[0]) is richtig
+
+
+def _graded_student(app, client, fragen):
+    app.config['WTF_CSRF_ENABLED'] = False
+    klasse = models.create_klasse('7a')
+    task_id = import_task.import_task(_data(uebung={'questions': fragen}))
+    sid = models.create_student('N', 'ben', 'ben', 'pw')
+    models.add_student_to_klasse(sid, klasse)
+    models.assign_task_to_student(sid, klasse, task_id)
+    with client.session_transaction() as sess:
+        sess['student_id'] = sid
+    return sid, task_id
+
+
+def test_two_wrong_then_page_reference_then_solution(app, client):
+    _graded_student(app, client, [ZUORDNEN])
+    falsch = {'frage': 0, 'antwort': {'Anteile': 'Linie', 'Verlauf': 'Kreis'}}
+    page = client.get('/schueler/thema/alltag?aufgabe=1').get_data(as_text=True)
+    assert 'Lies S. 90' not in page and 'Richtig wäre' not in page and 'Anteile → Kreis' not in page
+
+    eins = client.post(URL, json=falsch).get_json()
+    assert (eins['richtig'], eins['stand']['rest'], eins['stand']['verweis'], eins['stand']['loesung']) \
+        == (False, 2, None, None)
+    zwei = client.post(URL, json=falsch).get_json()['stand']
+    assert zwei['verweis'] == 'Lies S. 90.' and zwei['loesung'] is None
+    drei = client.post(URL, json=falsch).get_json()['stand']
+    assert drei['aufgeloest'] and 'Anteile → Kreis' in drei['loesung']
+    assert client.post(URL, json=falsch).status_code == 409
+
+
+def test_solved_question_is_closed_and_empty_try_not_counted(app, client):
+    sid, task_id = _graded_student(app, client, [WAHL])
+    assert client.post(URL, json={'frage': 0, 'antwort': []}).status_code == 400
+    ja = client.post(URL, json={'frage': 0, 'antwort': [0]}).get_json()
+    assert ja['richtig'] and ja['stand']['geloest']
+    assert client.post(URL, json={'frage': 0, 'antwort': [1]}).status_code == 409
+    subtask_id = models.get_subtasks(task_id)[0]['id']
+    assert models.get_uebung_ergebnisse(sid, subtask_id, uebung.schluessel(WAHL)) == [True]

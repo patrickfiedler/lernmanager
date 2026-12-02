@@ -7112,6 +7112,11 @@ def _uebung_context(student_id, subtask):
     model answer is only included once the student has saved one of their own."""
     result = []
     for frage in uebung.fragen(subtask.get('uebung_json')):
+        if frage.get('type') != 'short_answer':
+            stand = uebung.rueckmeldung(frage, models.get_uebung_ergebnisse(
+                student_id, subtask['id'], uebung.schluessel(frage)))
+            result.append({'text': frage['text'], 'frage': uebung.anzeige(frage), 'stand': stand})
+            continue
         versionen = models.get_uebung_antworten(student_id, subtask['id'], frage['text'])
         result.append({'text': frage['text'], 'versionen': versionen,
                        'musterloesung': frage['musterloesung'] if versionen else None})
@@ -7121,7 +7126,8 @@ def _uebung_context(student_id, subtask):
 @app.route('/schueler/thema/<slug>/aufgabe/<int:position>/uebung', methods=['POST'])
 @student_required
 def student_uebung_antwort(slug, position):
-    """Save one version of a practice answer, answer with the model answer."""
+    """Save one try on a practice question. Free text is answered with the model
+    answer, graded types with the verdict and where the student now stands."""
     student_id = session['student_id']
     _, subtask = _resolve_student_subtask(student_id, slug, position)
     data = request.get_json(silent=True) or {}
@@ -7130,6 +7136,8 @@ def student_uebung_antwort(slug, position):
     if not isinstance(nr, int) or not 0 <= nr < len(fragen):
         return jsonify({'status': 'error', 'message': 'Frage nicht gefunden.'}), 404
     frage = fragen[nr]
+    if frage.get('type') != 'short_answer':
+        return _uebung_pruefen(student_id, subtask['id'], frage, data.get('antwort'))
     text = str(data.get('text') or '').strip()[:uebung.ANTWORT_MAX]
     versionen = models.get_uebung_antworten(student_id, subtask['id'], frage['text'])
     problem = uebung.antwort_problem(text, versionen) if text else 'Schreibe zuerst deine Antwort.'
@@ -7138,6 +7146,21 @@ def student_uebung_antwort(slug, position):
     models.add_uebung_antwort(student_id, subtask['id'], frage['text'], text)
     return jsonify({'status': 'ok', 'musterloesung': frage['musterloesung'],
                     'versionen': versionen + [text]})
+
+
+def _uebung_pruefen(student_id, subtask_id, frage, antwort):
+    schluessel = uebung.schluessel(frage)
+    ergebnisse = models.get_uebung_ergebnisse(student_id, subtask_id, schluessel)
+    stand = uebung.stand(ergebnisse)
+    if stand['geloest'] or stand['aufgeloest']:
+        return jsonify({'status': 'error', 'message': 'Diese Frage ist schon abgeschlossen.'}), 409
+    geprueft = uebung.pruefe(frage, antwort)
+    if geprueft is None:
+        return jsonify({'status': 'error', 'message': 'Gib zuerst eine Antwort ein.'}), 400
+    richtig, meldung, text = geprueft
+    models.add_uebung_antwort(student_id, subtask_id, schluessel, text, int(richtig))
+    return jsonify({'status': 'ok', 'richtig': richtig, 'meldung': meldung,
+                    'stand': uebung.rueckmeldung(frage, ergebnisse + [richtig])})
 
 
 # ============ Zeilen sammeln (MBI request 2026-11-11) ============

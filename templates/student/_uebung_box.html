@@ -3,7 +3,18 @@
 <div class="card uebung-box">
     <strong>✍️ Übe zuerst</strong>
     {% for f in uebung %}
-    <div class="uebung-frage" data-frage="{{ loop.index0 }}" data-url="{{ uebung_url }}">
+    {% if f.frage %}
+    <div class="uebung-frage" data-frage="{{ loop.index0 }}" data-url="{{ uebung_url }}"
+         data-question="{{ f.frage|tojson|forceescape }}" data-stand="{{ f.stand|tojson|forceescape }}">
+        <p>{{ f.text }}</p>
+        <div class="uebung-eingabe"></div>
+        <button type="button" class="btn btn-primary btn-sm">Prüfen</button>
+        <span class="uebung-meldung" role="status"></span>
+        <p class="uebung-verweis" hidden></p>
+        <p class="uebung-loesung" hidden></p>
+    </div>
+    {% else %}
+    <div class="uebung-frage uebung-text" data-frage="{{ loop.index0 }}" data-url="{{ uebung_url }}">
         <label for="uebung-{{ loop.index0 }}">{{ f.text }}</label>
         <textarea id="uebung-{{ loop.index0 }}" rows="3" maxlength="{{ uebung_max }}">{{ f.versionen[-1] if f.versionen else '' }}</textarea>
         <button type="button" class="btn btn-primary btn-sm">{{ 'Verbesserte Antwort speichern' if f.versionen else 'Antwort speichern und vergleichen' }}</button>
@@ -18,5 +29,6 @@
             <ul>{% for v in f.versionen[:-1] %}<li>{{ v }}</li>{% endfor %}</ul>
         </details>
     </div>
+    {% endif %}
     {% endfor %}
 </div>

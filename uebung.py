@@ -1,14 +1,20 @@
-"""Practice question between two work steps (`uebung` on an Aufgabe).
+"""Practice questions between two work steps (`uebung` on an Aufgabe).
 
-First slice (MBI request 2026-11-28, reply 2026-12-02 (2)): the student writes
-an answer, then sees the model answer and may improve their own. No AI, no
-points. Every version is kept (table uebung_antwort).
+MBI request 2026-11-28. No AI, no points, every try is kept (table
+uebung_antwort). Two kinds of question:
+- `short_answer` + `musterloesung`: write, then see the model answer and improve.
+- the automatically graded quiz types: after 2 wrong tries the `rueckverweis`,
+  then 1 more try, then the solution. One fixed rule, no per-question setting.
 
 The place on the page is a line `[uebung]` in the Aufgabe's description, not a
 step number: the mark moves with the text when steps are added or split.
 """
 import json
+import random
 import re
+from hashlib import sha256
+
+import quiz_grading
 
 MARKE = '[uebung]'
 PLATZHALTER = '<div class="uebung-slot"></div>'
@@ -16,6 +22,9 @@ ANTWORT_MAX = 2000
 # Low on purpose: stops "x" as a key to the model answer without shutting out
 # a weak Year 5 writer.
 WOERTER_MIN = 3
+AUTO_TYPEN = ('multiple_choice', 'fill_blank') + quiz_grading.INTERACTIVE_TYPES
+VERWEIS_AB = 2      # wrong tries until the rueckverweis shows
+VERSUCHE_MAX = 3    # wrong tries until the solution shows
 
 _MARKE_RE = re.compile(r'^\[uebung\][ \t]*$', re.MULTILINE)
 _FRAGE_FELDER = {'type', 'text', 'musterloesung'}
@@ -30,8 +39,9 @@ def mit_platzhalter(text):
     return _MARKE_RE.sub(f'\n{PLATZHALTER}\n', text)
 
 
-def validate(sub, where):
-    """Import errors for `uebung` and its mark on one Aufgabe."""
+def validate(sub, where, quiz_errors):
+    """Import errors for `uebung` and its mark on one Aufgabe. quiz_errors is
+    import_task's quiz validator, for the automatically graded types."""
     marken = len(_MARKE_RE.findall(sub.get('beschreibung') or ''))
     if 'uebung' not in sub:
         return [f"{where}: Marke {MARKE} ohne Feld 'uebung'"] if marken else []
@@ -46,8 +56,15 @@ def validate(sub, where):
         return errors + [f"{where}.uebung: braucht ein Objekt mit genau 'questions' (nicht leere Liste)"]
     for i, frage in enumerate(fragen, 1):
         wo = f"{where}.uebung Frage {i}"
-        if not isinstance(frage, dict) or frage.get('type') != 'short_answer':
-            errors.append(f"{wo}: bisher nur type 'short_answer'")
+        if not isinstance(frage, dict):
+            errors.append(f"{wo}: muss ein Objekt sein")
+            continue
+        typ = frage.get('type', 'multiple_choice')
+        if typ in AUTO_TYPEN:
+            errors.extend(quiz_errors({'questions': [frage]}, wo))
+            continue
+        if typ != 'short_answer':
+            errors.append(f"{wo}: type '{typ}' geht in einer Übung nicht")
             continue
         for feld in ('text', 'musterloesung'):
             if not isinstance(frage.get(feld), str) or not frage[feld].strip():
@@ -80,3 +97,86 @@ def antwort_problem(text, fruehere):
     if fruehere and text == fruehere[-1]:
         return 'Du hast nichts geändert.'
     return None
+
+
+# ---------- automatically graded questions ----------
+
+def schluessel(frage):
+    """What a student's tries hang on. Editing a question starts it empty: for
+    graded types any change of content counts, not only of the text."""
+    if frage.get('type') == 'short_answer':
+        return frage['text']
+    inhalt = {k: v for k, v in frage.items() if k != 'rueckverweis'}
+    digest = sha256(json.dumps(inhalt, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
+    return f"#{digest} {frage['text']}"
+
+
+def stand(ergebnisse):
+    """Where a student is, from the list of their tries (True = correct)."""
+    geloest = any(ergebnisse)
+    versuche = len(ergebnisse)
+    return {'geloest': geloest,
+            'aufgeloest': not geloest and versuche >= VERSUCHE_MAX,
+            'verweis': not geloest and versuche >= VERWEIS_AB,
+            'rest': max(VERSUCHE_MAX - versuche, 0)}
+
+
+def _optionen(frage):
+    return [o if isinstance(o, dict) else {'text': o} for o in frage.get('options', [])]
+
+
+def anzeige(frage):
+    """What the page needs to draw the question. Carries no answer key."""
+    typ = frage.get('type', 'multiple_choice')
+    daten = {'type': typ, 'text': frage['text']}
+    if quiz_grading.is_interactive(typ):
+        daten.update(quiz_grading.presentation(frage))
+    elif typ == 'multiple_choice':
+        optionen = [{'nr': nr, 'text': o.get('text', ''), 'image': o.get('image')}
+                    for nr, o in enumerate(_optionen(frage))]
+        random.shuffle(optionen)
+        daten.update(options=optionen, mehrfach=len(frage['correct']) > 1)
+    if frage.get('image'):
+        daten['image'] = frage['image']
+    return daten
+
+
+def pruefe(frage, antwort):
+    """(correct, message, readable answer), or None for an empty answer."""
+    typ = frage.get('type', 'multiple_choice')
+    if typ == 'fill_blank':
+        text = antwort.strip()[:ANTWORT_MAX] if isinstance(antwort, str) else ''
+        if not text:
+            return None
+        richtig = text.casefold() in {str(a).strip().casefold() for a in frage['answers']}
+        return richtig, 'Richtig!' if richtig else 'Noch nicht richtig.', text
+    if typ == 'multiple_choice':
+        optionen = _optionen(frage)
+        if (not isinstance(antwort, list) or not antwort
+                or not all(type(n) is int and 0 <= n < len(optionen) for n in antwort)):
+            return None
+        richtig = set(antwort) == set(frage['correct'])
+        return (richtig, 'Richtig!' if richtig else 'Noch nicht richtig.',
+                '; '.join(optionen[n].get('text', '') for n in sorted(set(antwort))))
+    if not antwort or not isinstance(antwort, (list, dict)):
+        return None
+    ergebnis = quiz_grading.grade(frage, antwort)
+    return ergebnis['correct'], ergebnis['feedback'], quiz_grading.answer_text(frage, antwort)
+
+
+def loesung(frage):
+    typ = frage.get('type', 'multiple_choice')
+    if typ == 'fill_blank':
+        return str(frage['answers'][0])
+    if typ == 'multiple_choice':
+        optionen = _optionen(frage)
+        return '; '.join(optionen[n].get('text', '') for n in frage['correct'])
+    return quiz_grading.correct_answer_text(frage)
+
+
+def rueckmeldung(frage, ergebnisse):
+    """The state of a graded question as the page may see it."""
+    s = stand(ergebnisse)
+    s['verweis'] = frage.get('rueckverweis') if s['verweis'] else None
+    s['loesung'] = loesung(frage) if s['aufgeloest'] else None
+    return s

@@ -1115,6 +1115,9 @@ kbd {
 .uebung-frage textarea { width: 100%; margin-bottom: 0.5rem; font: inherit; }
 .uebung-muster { margin-top: 0.75rem; padding: 0.75rem 1rem; border-radius: 6px; background: var(--gray-100); }
 .uebung-muster-text { white-space: pre-wrap; }
+.uebung-frage + .uebung-frage { margin-top: 1rem; border-top: 1px solid var(--gray-200); padding-top: 0.5rem; }
+.uebung-verweis, .uebung-loesung { margin-top: 0.5rem; }
+.uebung-eingabe .quiz-option span { margin-left: 0.5rem; }
 
 .markdown-content table {
     width: 100%;

@@ -592,7 +592,7 @@ def validate_task_structure(data, warnings=None):
     _validate_sammeln(task, errors)
     for i, st in enumerate(task.get('subtasks') or [], 1):
         if isinstance(st, dict):
-            errors.extend(uebung.validate(st, f"Subtask {i}"))
+            errors.extend(uebung.validate(st, f"Subtask {i}", _validate_quiz))
 
     # Validate topic-level quiz
     if 'quiz' in task and task['quiz']:
