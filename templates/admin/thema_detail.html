@@ -15,6 +15,7 @@
         <a href="{{ url_for('admin_thema_drucken', task_id=task.id) }}" target="_blank" class="btn btn-secondary" title="Ansicht wie für Lehrkräfte (druckbar)">🖨 Lehreransicht</a>
         <a href="{{ url_for('admin_thema_export', task_id=task.id) }}" class="btn btn-secondary">📥 JSON</a>
         <a href="{{ url_for('admin_thema_export_zip', task_id=task.id) }}" class="btn btn-secondary">📦 ZIP</a>
+        <a href="{{ url_for('admin_thema_export_mbi', task_id=task.id) }}" class="btn btn-secondary" title="Anonyme Zahlen je Aufgabe für MBI (ab 5 Schülern)">📊 Export an MBI</a>
         {%- set warn = [] -%}
         {%- if delete_impact.students %}{% set _ = warn.append(delete_impact.students ~ ' Schüler-Zuweisung(en)') %}{% endif -%}
         {%- if delete_impact.artifact_files %}{% set _ = warn.append(delete_impact.artifact_files ~ ' hochgeladene Abgabe(n)') %}{% endif -%}

@@ -24,6 +24,7 @@ from werkzeug.utils import secure_filename
 from markupsafe import Markup
 import markdown as md
 import step_keys
+import export_mbi
 import uebung
 
 import config
@@ -2660,6 +2661,18 @@ def admin_thema_drucken(task_id):
     return render_template('student/print_tasks.html', task=task, subtasks=subtasks, single=False,
                            topic_materials=models.get_materials(task_id),
                            client_school_ok=_client_in_school_network())
+
+
+@app.route('/admin/thema/<int:task_id>/export-mbi.json')
+@admin_required
+def admin_thema_export_mbi(task_id):
+    """Anonymous numbers per Aufgabe for MBI (export_mbi.py)."""
+    daten = export_mbi.auswertung(task_id)
+    if daten is None:
+        abort(404)
+    name = f"export_mbi_{daten['unit_slug'] or task_id}.json"
+    return Response(json.dumps(daten, ensure_ascii=False, indent=2), mimetype='application/json',
+                    headers={'Content-Disposition': f'attachment; filename={name}'})
 
 
 @app.route('/admin/thema/<int:task_id>/export')

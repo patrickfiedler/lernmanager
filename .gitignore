@@ -45,6 +45,7 @@
 !/inline_images.py
 !/key_combos.py
 !/uebung.py
+!/export_mbi.py
 !/permissions.py
 !/list_students.py
 !/generate_weekly_reports.py
