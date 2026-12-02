@@ -1094,12 +1094,19 @@ kbd {
     padding: 0;
 }
 
+/* A quote block is the info box between two work steps (MBI 2026-12-02):
+   upright and tinted, it has to be read, unlike a quotation. */
 .markdown-content blockquote {
     border-left: 4px solid var(--primary);
-    padding-left: 1rem;
+    border-radius: 0 6px 6px 0;
+    background: var(--gray-100);
+    padding: 0.75rem 1rem;
     margin: 0.75rem 0;
     color: var(--gray-700);
-    font-style: italic;
+}
+
+.markdown-content blockquote > :last-child {
+    margin-bottom: 0;
 }
 
 .markdown-content table {
