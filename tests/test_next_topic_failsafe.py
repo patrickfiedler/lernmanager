@@ -7,9 +7,9 @@ Three ways the old code stranded them, all seen in production:
    Aufgabe, changes the lernpfad, turns subtask_quiz_required off -- no student action
    follows and the flag stays 0. Done and stuck at the same time.
 2. The topic page hid the topic quiz AND the next-topic card behind
-   `capstone_gate_passed`, although check_task_completion stopped treating a gate as
-   blocking on 2026-09-03. A failing upload meant no quiz -> never abgeschlossen ->
-   no way out.
+   `capstone_gate_passed` while check_task_completion ignored it, so nothing could
+   ever close the topic. Since 2026-12-03 the final check holds the topic in
+   check_task_completion itself, the card says so, and the teacher can close it.
 3. get_next_queued_topic() read position+1 and nothing else: a topic assigned outside
    the queue has no position (-> None), and position+1 may be one the student already
    finished.
@@ -128,11 +128,10 @@ def test_dashboard_heals_the_same_stale_flag(app, client):
     assert "Nächstes Thema starten" in page
 
 
-# --- 2. a failing artifact gate advises, it does not lock the exit ---
+# --- 2. the final check holds the exit, with the teacher as the way past ---
 
-def test_failing_capstone_gate_still_shows_the_next_topic(app, client, tmp_path):
-    """Gates were made advisory on 2026-09-03 in check_task_completion, but the
-    template kept enforcing them. This is the case the students reported."""
+def test_failing_final_check_holds_the_next_topic_until_the_teacher_closes(app, client, tmp_path):
+    """Spec 2026-12-03 § 6: only the final check holds; manual completion frees."""
     app.config["WTF_CSRF_ENABLED"] = False
     config.UPLOAD_FOLDER = str(tmp_path / "uploads")
     student_id = models.create_student("Alex", "Schueler", "gate1", "pw123")
@@ -156,5 +155,8 @@ def test_failing_capstone_gate_still_shows_the_next_topic(app, client, tmp_path)
 
     models.toggle_student_subtask(student_task["id"], gate_id, True)
     page = client.get("/schueler/thema/thema-a").get_data(as_text=True)
-    assert "Nächstes Thema starten" in page, \
-        "a failing artifact check must not lock the student inside a finished unit"
+    assert "Nächstes Thema starten" not in page
+
+    models.mark_task_complete(student_task["id"], manual=True)
+    page = client.get("/schueler/thema/thema-a").get_data(as_text=True)
+    assert "Nächstes Thema starten" in page

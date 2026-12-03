@@ -1050,6 +1050,14 @@ def admin_klasse_detail(klasse_id):
                 and not (queue_task_ids - assigned.get(s['id'], set()))
             )
 
+    # Students held only by the final upload check: every tick set, file not yet
+    # passing. A few queries per student, fine for one class.
+    for s in students:
+        s['pruefung_offen'] = bool(
+            s.get('student_task_id')
+            and models.pending_final_gate(s['student_task_id'])
+            and models.check_task_completion(s['student_task_id'], ignore_final_gate=True))
+
     sidequests = models.get_sidequests_for_klasse(klasse_id)
     practice_unlocked_ids = models.get_practice_unlocked_task_ids(klasse_id)
     andere_klassen = [k for k in permissions.visible_klassen() if k['id'] != klasse_id]
@@ -6191,8 +6199,15 @@ def student_klasse(slug):
     # Latest uploaded file of this topic. One file per (student, task): units use the
     # "gradual artifact building" pattern, every upload card shares the same document.
     unit_artifact_file = models.get_student_artifact_file(student_id, task['task_id']) if task else None
+    brake_id = None if task['fertig'] else models.pending_final_gate(task['id'])
     gate_cards = _gate_cards(unit_artifact_file, subtasks, task['task_id'],
-                             [capstone_gate, current_subtask])
+                             [capstone_gate, current_subtask], brake_id)
+    # Everything ticked and still open: say on every page what is missing, and where.
+    brake_notice = None
+    if brake_id and models.check_task_completion(task['id'], ignore_final_gate=True):
+        position = next((i + 1 for i, s in enumerate(subtasks) if s['id'] == brake_id), None)
+        if position and (not current_subtask or current_subtask['id'] != brake_id):
+            brake_notice = url_for('student_klasse', slug=slug, aufgabe=position)
     if ai_feedback and unit_artifact_file:
         ai_feedback['older'] = _older_file_date(ai_feedback, unit_artifact_file)
 
@@ -6255,6 +6270,7 @@ def student_klasse(slug):
                            student_path=student.get('lernpfad') if student else None,
                            unit_artifact_file=unit_artifact_file,
                            gate_cards=gate_cards,
+                           brake_notice=brake_notice,
                            ai_on=ai_on,
                            shown_fork=shown_fork,
                            pending_fork_remaining=pending_fork_remaining,
@@ -6532,14 +6548,34 @@ def student_artifact_gate_check(slug, position):
     # upload, not the latest passing one, so a gate that stayed "passed" after a failing
     # re-upload described a file that is no longer there -- the card kept its green
     # "Abgabe geprueft" header above a fresh list of seven errors. One file, one verdict.
+    held_by = models.pending_final_gate(task['id'])   # before this verdict is saved
     models.save_artifact_gate_result(task['id'], subtask['id'], result['passed'])
     models.log_artifact_gate_attempt(student_id, subtask['id'], result['passed'], result.get('details', []))
+
+    # The final check can be met by an upload at any card: the file is the same.
+    if held_by and held_by != subtask['id']:
+        final = next(s for s in subtasks if s['id'] == held_by)
+        met = artifact_checker.check_gate(
+            file_bytes, filename,
+            _with_template_placeholders(json.loads(final['artifact_gate_json']), task['task_id']),
+            _template_loader(task['task_id']))['passed']
+        if met:
+            models.save_artifact_gate_result(task['id'], held_by, True)
+    # With every tick already set, the upload that meets the check closes the Thema.
+    if (held_by and not models.pending_final_gate(task['id'])
+            and models.check_task_completion(task['id'])):
+        models.mark_task_complete(task['id'])
+        models.log_analytics_event(event_type='task_complete', user_id=student_id,
+                                   user_type='student',
+                                   metadata={'student_task_id': task['id']})
+        result['topic_complete'] = True
+    brake_id = models.pending_final_gate(task['id'])
 
     fresh = {s['id']: s for s in models.get_student_subtask_progress(task['id'])}
     subtasks = [fresh[s['id']] for s in subtasks]
     current = next(s for s in subtasks if s['id'] == subtask['id'])
     result['card'] = _gate_cards(models.get_student_artifact_file(student_id, task['task_id']),
-                                 subtasks, task['task_id'], [current]).get(subtask['id'])
+                                 subtasks, task['task_id'], [current], brake_id).get(subtask['id'])
 
     # No tick here: the student reads the result, acts on it and confirms the
     # Aufgabe themselves (MBI request 2026-12-03, spec § 6).
@@ -6681,7 +6717,7 @@ def download_student_artifact(student_id, task_id):
     )
 
 
-def _gate_cards(unit_artifact_file, subtasks, task_id, wanted):
+def _gate_cards(unit_artifact_file, subtasks, task_id, wanted, brake_id=None):
     """{subtask_id: card state} for the upload cards on this page (gate_card.view)."""
     stored = None
     if unit_artifact_file:
@@ -6699,7 +6735,8 @@ def _gate_cards(unit_artifact_file, subtasks, task_id, wanted):
                 subtasks, subtasks.index(subtask), stored,
                 lambda config: _with_template_placeholders(config, task_id),
                 _template_loader(task_id),
-                lambda position: aufgabe_label_filter(position, subtasks))
+                lambda position: aufgabe_label_filter(position, subtasks),
+                brake=subtask['id'] == brake_id)
         except Exception as e:   # a file the checker chokes on must not take the page down
             print(f"gate card for subtask {subtask['id']}: {e}")
     return cards

@@ -380,6 +380,12 @@
             {% endif %}
 
 
+            {% if brake_notice %}
+            <div class="card mt-2" style="border-left: 4px solid #f59e0b; padding: 0.75rem 1rem;">
+                ➡️ Für das nächste Thema fehlt noch die geprüfte Datei. <a href="{{ brake_notice }}">Zur Dateiprüfung</a>
+            </div>
+            {% endif %}
+
             <script type="application/json" id="ai-feedback-data">{{ ai_feedback|tojson }}</script>
 
             <!-- Capstone Gate Checkpoint — shown when on the last subtask or already passed -->
@@ -978,6 +984,7 @@ function wireGateCard(prefix) {
             const card = submitBtn.closest('.gate-card');
             const box = card.querySelector('.ai-feedback-box');
             card._state = data.card || card._state;
+            if (data.topic_complete) { window.location.reload(); return; }
             if (data.ai_feedback === 'pending') {
                 // hints of the previous file stay, dated, until the new ones arrive
                 const old = box._fb && box._fb.hints || [];
@@ -1272,20 +1279,22 @@ wireGateCard('inline-gate');
 // Colour and count follow the automatic points only, so green is always reachable.
 // All texts are set with textContent: hints are AI text, matches quote student files.
 function renderGateCard(card) {
-    const state = card._state || { file: false, open: [], met: [] };
+    const state = card._state || { file: false, next: [], open: [], met: [] };
     const box = card.querySelector('.ai-feedback-box');
     const fb = box._fb;
     const status = fb && fb.status;
     const waiting = status === 'pending' || status === 'sent';
     const hints = fb ? (fb.hints || []).map(h => h.text) : [];
+    const next = state.next || [];
     const open = state.open;
-    const green = state.file && !open.length;
+    const count = next.length + open.length;
+    const green = state.file && !count;
 
     card.classList.toggle('gate-passed', green);
     card.classList.toggle('gate-ready', !green);
     let title = '📎 Datei prüfen';
     if (state.file) {
-        title = open.length ? `📎 Datei geprüft: noch ${open.length} ${open.length === 1 ? 'Punkt' : 'Punkte'} offen`
+        title = count ? `📎 Datei geprüft: noch ${count} ${count === 1 ? 'Punkt' : 'Punkte'} offen`
                             : '📎 Datei geprüft ✓';
         if (hints.length && !waiting) title += ` · ${hints.length} ${hints.length === 1 ? 'Hinweis' : 'Hinweise'}`;
     }
@@ -1302,6 +1311,7 @@ function renderGateCard(card) {
         const ul = add('ul', '', cls);
         items.forEach(text => { const li = document.createElement('li'); li.textContent = text; ul.appendChild(li); });
     };
+    if (next.length) { add('div', '➡️ Für das nächste Thema fehlt noch', 'ai-feedback-head'); list(next); }
     if (open.length) { add('div', '💬 Noch offen', 'ai-feedback-head'); list(open); }
     if (hints.length) {
         add('div', '💡 Hinweise von der KI', 'ai-feedback-head');

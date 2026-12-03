@@ -319,6 +319,8 @@
                     <td>
                         {% if student.abgeschlossen %}
                             <span class="badge badge-success">✅ Fertig</span>
+                        {% elif student.pruefung_offen %}
+                            <span class="badge badge-warning" title="Alle Haken gesetzt, aber die Abgabe-Prüfung der letzten Pflichtaufgabe ist noch nicht erfüllt. Unter „Bearbeiten“ kannst du das Thema von Hand abschließen.">📎 Prüfung offen</span>
                         {% elif student.task_id %}
                             <span class="badge badge-primary">🔄 In Arbeit</span>
                         {% else %}

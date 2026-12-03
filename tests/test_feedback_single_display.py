@@ -59,7 +59,7 @@ def _gate_items(html):
 def test_capstone_card_shows_the_open_point_after_a_reload(app, client, tmp_path):
     cards = _cards(_page(client, _setup(app, tmp_path, 1)))
     assert len(cards) == 1 and cards[0]["file"]
-    assert any("Einleitung" in p for p in cards[0]["open"])
+    assert any("Einleitung" in p for p in cards[0]["next"]), "final check: needed for the next Thema"
 
 
 def test_inline_card_shows_its_own_state(app, client, tmp_path):

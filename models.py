@@ -343,6 +343,7 @@ def init_db():
                 manuell_abgeschlossen INTEGER NOT NULL DEFAULT 0,
                 rolle TEXT NOT NULL DEFAULT 'primary',  -- primary/sidequest
                 practice_unlocked INTEGER DEFAULT 0,
+                bremse_geloest INTEGER NOT NULL DEFAULT 0,  -- migrate_101
                 FOREIGN KEY (student_id) REFERENCES student(id) ON DELETE CASCADE,
                 FOREIGN KEY (klasse_id) REFERENCES klasse(id) ON DELETE CASCADE,
                 FOREIGN KEY (task_id) REFERENCES task(id) ON DELETE CASCADE
@@ -2126,7 +2127,8 @@ def get_students_in_klasse(klasse_id):
     """
     with db_session() as conn:
         rows = conn.execute(f'''
-            SELECT s.*, st.task_id, t.name as task_name, st.abgeschlossen, st.manuell_abgeschlossen,
+            SELECT s.*, st.id as student_task_id, st.task_id, t.name as task_name,
+                st.abgeschlossen, st.manuell_abgeschlossen,
                 CASE WHEN s.lernpfad = 'seilbahn' AND st.task_id IS NOT NULL
                           AND NOT EXISTS (SELECT 1 FROM subtask
                                           WHERE task_id = st.task_id AND path = 'seilbahn'
@@ -4687,23 +4689,54 @@ def mark_task_complete(student_task_id, manual=False):
     with db_session() as conn:
         if manual:
             conn.execute(
-                "UPDATE student_task SET abgeschlossen = 1, manuell_abgeschlossen = 1 WHERE id = ?",
+                "UPDATE student_task SET abgeschlossen = 1, manuell_abgeschlossen = 1, "
+                "bremse_geloest = 1 WHERE id = ?",
                 (student_task_id,)
             )
         else:
             conn.execute(
-                "UPDATE student_task SET abgeschlossen = 1 WHERE id = ?",
+                "UPDATE student_task SET abgeschlossen = 1, bremse_geloest = 1 WHERE id = ?",
                 (student_task_id,)
             )
 
 
-def check_task_completion(student_task_id):
+def final_gate_subtask(visible_subtasks):
+    """The Aufgabe whose artifact check holds the Thema open: the last one required
+    for this student, if it has a gate (optional ones behind it do not count)."""
+    required = [s for s in visible_subtasks if s.get('required', True)]
+    return required[-1] if required and required[-1].get('artifact_gate_json') else None
+
+
+def pending_final_gate(student_task_id):
+    """subtask id of the final check still to be met, or None. A Thema that was
+    finished once (bremse_geloest) is never held again."""
+    with db_session() as conn:
+        st = conn.execute("SELECT student_id, klasse_id, task_id, bremse_geloest "
+                          "FROM student_task WHERE id = ?", (student_task_id,)).fetchone()
+    if not st or st['bremse_geloest']:
+        return None
+    gate = final_gate_subtask(get_visible_subtasks_for_student(
+        st['student_id'], st['klasse_id'], st['task_id']))
+    if not gate:
+        return None
+    with db_session() as conn:
+        met = conn.execute(
+            "SELECT 1 FROM student_subtask WHERE student_task_id = ? AND subtask_id = ? "
+            "AND artifact_gate_passed = 1", (student_task_id, gate['id'])).fetchone()
+    return None if met else gate['id']
+
+
+def check_task_completion(student_task_id, ignore_final_gate=False):
     """Check if task should be marked complete.
 
     Complete = all required subtasks erledigt + all required subtask quizzes passed
-               + topic quiz passed (or no topic quiz).
+               + topic quiz passed (or no topic quiz)
+               + the final artifact check met (final_gate_subtask).
     Only path-required subtasks count toward completion.
+    ignore_final_gate=True answers "is only that check missing?" for the teacher.
     """
+    if not ignore_final_gate and pending_final_gate(student_task_id):
+        return False
     with db_session() as conn:
         student_task_info = conn.execute('''
             SELECT student_id, klasse_id, task_id FROM student_task WHERE id = ?
@@ -4744,10 +4777,8 @@ def check_task_completion(student_task_id):
             ''', [student_task_id] + required_ids).fetchall()
 
             quiz_required = task_info and task_info['subtask_quiz_required']
-            # An unpassed artifact gate does NOT hold a Thema open (2026-09-03). Artifact
-            # checks advise, they do not block -- see the class comment on Aufgabe
-            # completion in templates/student/klasse.html. Quizzes still gate below;
-            # that threshold was left alone deliberately.
+            # Artifact checks of earlier Aufgaben only advise; the final one is
+            # handled above (pending_final_gate).
 
             for sub in subtask_rows:
                 if not sub['erledigt']:

@@ -4,8 +4,8 @@
 
    The server only delivers the state (data-card); renderGateCard in klasse.html
    draws header, box and upload fold, on page load and after every upload alike. #}
-{% set state = g_card or {'file': false, 'open': [], 'met': []} %}
-<div id="{{ g_card_id }}" class="gate-card{% if g_extra_class %} {{ g_extra_class }}{% endif %} mt-2 {% if state.file and not state.open %}gate-passed{% else %}gate-ready{% endif %}">
+{% set state = g_card or {'file': false, 'brake': false, 'next': [], 'open': [], 'met': []} %}
+<div id="{{ g_card_id }}" class="gate-card{% if g_extra_class %} {{ g_extra_class }}{% endif %} mt-2 {% if state.file and not state.open and not state.next %}gate-passed{% else %}gate-ready{% endif %}">
     <div class="gate-head-row">
         <div class="gate-header">📎 Datei prüfen</div>
         <a class="gate-summary-file" title="Herunterladen"
@@ -18,7 +18,7 @@
          {% if ai_feedback and ai_feedback.subtask_id == g_subtask_id %}id="ai-feedback"{% endif %}
          style="display:none;"></div>
     <div id="{{ g_prefix }}-more" class="gate-more">
-        <p class="gate-desc">Lade deine aktuelle Datei hoch, um deinen Fortschritt zu überprüfen.</p>
+        <p class="gate-desc">Lade deine aktuelle Datei hoch, um deinen Fortschritt zu überprüfen.{% if state.brake %} Das nächste Thema öffnet sich erst, wenn diese Prüfung erfüllt ist.{% endif %}</p>
         <div class="gate-upload-row">
             <input type="file" id="{{ g_prefix }}-file-input" class="artifact-file-input"
                    {% if g_formats %}accept="{{ g_formats|join(',') }}"{% endif %}>

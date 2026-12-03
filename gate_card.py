@@ -26,14 +26,16 @@ def checked_up_to(subtasks, last_subtask_id):
     return max(used, default=-1)
 
 
-def view(subtasks, index, stored, prepare_gate, load_template, label):
-    """Card state of subtasks[index] as {'file': bool, 'open': [...], 'met': [...]}.
+def view(subtasks, index, stored, prepare_gate, load_template, label, brake=False):
+    """Card state of subtasks[index] as {'file', 'brake', 'next', 'open', 'met'}.
+    brake=True: this check holds the Thema open, so its unmet content points go
+    into 'next' ("needed for the next Thema"); everything else stays in 'open'.
 
     stored = (filename, bytes, last_subtask_id) of the topic's file, or None.
     prepare_gate(config) adds the template's placeholders; label(position) names
     an earlier task. A card beyond the highest upload has not been checked yet.
     """
-    card = {'file': False, 'open': [], 'met': []}
+    card = {'file': False, 'brake': brake, 'next': [], 'open': [], 'met': []}
     gate = _gate(subtasks[index])
     if not gate or not stored:
         return card
@@ -47,7 +49,9 @@ def view(subtasks, index, stored, prepare_gate, load_template, label):
 
     own = check(gate)
     card['file'] = True
-    card['open'] = _unique(own.get('details', []) + own.get('warnings', []))
+    details = _unique(own.get('details', []))
+    card['next'] = details if brake else []
+    card['open'] = _unique(([] if brake else details) + own.get('warnings', []))
     card['met'] = [m.removesuffix(' ✓').replace(' gefunden: ', ' ') for m in own.get('matches', [])]
     # The newest card also says what the growing file no longer does for earlier tasks.
     if index == highest:
@@ -56,7 +60,7 @@ def view(subtasks, index, stored, prepare_gate, load_template, label):
             config = _gate(subtask)
             if config:
                 earlier += [(p, label(i + 1)) for p in check(config).get('details', [])]
-        card['open'] += _from_earlier_tasks(card['open'], earlier)
+        card['open'] += _from_earlier_tasks(card['next'] + card['open'], earlier)
     return card
 
 

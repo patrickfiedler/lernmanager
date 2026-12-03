@@ -1,21 +1,10 @@
-"""An artifact gate reports; it does not block.
+"""What an artifact gate holds and what it does not.
 
-Since 2026-09-03 every artifact check is a hint: a failing gate leaves the completion
-checkbox live and does not hold the Thema open. What it still must do is describe the
-file that is actually stored, and keep the attempt on record for the teacher.
+The checkbox is always available. Only the final check -- the gate of the last Aufgabe
+required for this student -- holds the Thema open (spec 2026-12-03 § 6, which takes
+615805a back for that one case). A Thema finished once is never held again.
 
-The three defects this file was written for (2026-08-30) are still guarded, two of them
-inverted by the policy change:
-
-1. The completion zone used to be withheld only when `inline_gate` was set, but 5 of 6
-   production gates are capstone gates -- so the guard short-circuited to "allowed".
-   The guard is gone entirely now, and these tests pin that it stays gone on BOTH paths
-   rather than coming back for one of them.
-2. student_artifact_gate_check() refused to persist a failing re-check once the gate had
-   passed, so the card described a file that had since been replaced. Still guarded --
-   _save_artifact_file keeps the LATEST file, and the verdict has to follow it.
-3. check_task_completion() ignored artifact_gate_passed. It now ignores it deliberately,
-   which is a different thing from ignoring it by accident: the test says so out loud.
+Also still guarded: the verdict follows the stored file, and every attempt is logged.
 """
 import io
 import json
@@ -117,17 +106,70 @@ def test_failing_reupload_takes_the_pass_back(app, client, tmp_path):
     assert 'class="gate-card mt-2 gate-ready"' in page
 
 
-# --- 3. an unpassed gate does not hold the Thema open ---
+# --- 3. the final check holds the Thema open ---
 
-def test_thema_completes_although_the_gate_failed(app, client, tmp_path):
-    """Deliberate, not an oversight: the check advises, the student's tick decides."""
+def test_final_check_holds_the_thema_until_a_passing_upload_closes_it(app, client, tmp_path):
     student_id, klasse_id, task_id, gate_id, student_task_id = _capstone_setup(
         app, tmp_path, "completion1")
     _login(client, student_id)
     _upload(client, FAIL_BODY)
 
     models.toggle_student_subtask(student_task_id, gate_id, True)
+    assert models.check_task_completion(student_task_id) is False
+    assert models.check_task_completion(student_task_id, ignore_final_gate=True) is True
+    page = client.get("/schueler/thema/testthema").get_data(as_text=True)
+    assert 'Das nächste Thema öffnet sich erst' in page
+
+    result = _upload(client, PASS_BODY).get_json()
+    assert result["topic_complete"] is True and result["card"]["next"] == []
+    assert models.get_student_task(student_id, klasse_id) is None, "closed"
+
+
+def test_a_finished_thema_stays_finished_after_a_worse_upload(app, client, tmp_path):
+    student_id, klasse_id, task_id, gate_id, student_task_id = _capstone_setup(
+        app, tmp_path, "completion4")
+    _login(client, student_id)
+    models.toggle_student_subtask(student_task_id, gate_id, True)
+    _upload(client, PASS_BODY)
+    _upload(client, FAIL_BODY)
+
+    assert models.pending_final_gate(student_task_id) is None
     assert models.check_task_completion(student_task_id) is True
+
+
+def test_teacher_can_still_close_by_hand_and_sees_who_is_held(app, client, as_admin, tmp_path):
+    student_id, klasse_id, task_id, gate_id, student_task_id = _capstone_setup(
+        app, tmp_path, "completion5")
+    models.toggle_student_subtask(student_task_id, gate_id, True)
+    assert "Prüfung offen" in as_admin.get(f"/admin/klasse/{klasse_id}").get_data(as_text=True)
+
+    models.mark_task_complete(student_task_id, manual=True)
+    assert models.pending_final_gate(student_task_id) is None
+    assert "Prüfung offen" not in as_admin.get(f"/admin/klasse/{klasse_id}").get_data(as_text=True)
+
+
+def test_optional_tasks_behind_the_last_required_one_do_not_move_the_brake():
+    gate = {"id": 1, "required": True, "artifact_gate_json": "{}"}
+    extra = {"id": 2, "required": False, "artifact_gate_json": None}
+    assert models.final_gate_subtask([gate, extra]) is gate
+    plain_last = {"id": 3, "required": True, "artifact_gate_json": None}
+    assert models.final_gate_subtask([gate, plain_last]) is None
+
+
+def test_upload_at_an_optional_later_card_can_meet_the_final_check(app, client, tmp_path):
+    student_id, klasse_id, task_id, gate_id, student_task_id = _capstone_setup(
+        app, tmp_path, "completion6")
+    models.create_subtask(task_id, "Zusatz", reihenfolge=2, path="gipfeltour",
+                          artifact_gate_json=json.dumps({"format": [".docx"]}))
+    with models.db_session() as conn:
+        conn.execute("UPDATE subtask SET path = 'wanderweg' WHERE id = ?", (gate_id,))
+        conn.execute("UPDATE student SET lernpfad = 'wanderweg' WHERE id = ?", (student_id,))
+    _login(client, student_id)
+    models.toggle_student_subtask(student_task_id, gate_id, True)
+    r = client.post("/schueler/thema/testthema/aufgabe-2/abgabe-pruefen",
+                    data={"file": (io.BytesIO(make_docx(PASS_BODY)), "a.docx")},
+                    content_type="multipart/form-data").get_json()
+    assert r["topic_complete"] is True
 
 
 def test_thema_completes_when_the_gate_passes(app, client, tmp_path):
