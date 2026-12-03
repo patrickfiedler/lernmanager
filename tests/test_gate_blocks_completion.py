@@ -222,3 +222,11 @@ def test_a_finished_thema_without_a_quiz_says_so(app, client, tmp_path):
     page = client.get("/schueler/thema/testthema").get_data(as_text=True)
     assert "Thema abgeschlossen." in page
 
+
+
+def test_class_page_marks_a_held_student(app, client, as_admin, tmp_path):
+    student_id, klasse_id, *_ = _capstone_setup(app, tmp_path, "capstone_marked")
+    _login(client, student_id)
+    client.post("/schueler/thema/testthema/aufgabe/1", json={"erledigt": True})
+    page = as_admin.get(f"/admin/klasse/{klasse_id}").get_data(as_text=True)
+    assert "📎 Prüfung offen" in page
