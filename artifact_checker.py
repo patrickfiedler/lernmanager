@@ -72,6 +72,33 @@ def _fuzzy_match(a: str, b: str) -> float:
     return SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio()
 
 
+# "1 - Meine Frage", "2. Fazit": a student's own slide numbering, not part of the name.
+_LIST_NUMBER = re.compile(r'^\s*\d+\s*[-–.):]\s+')
+
+
+def _numbers_fit(wanted: str, found: str) -> bool:
+    """A digit is not a typo: "Quelle 1" is 0.88 similar to "Quelle 2" and a
+    different slide. The numbers of the wanted title must open those found."""
+    def numbers(text):
+        return re.findall(r'\d+', _LIST_NUMBER.sub('', text))
+    need = numbers(wanted)
+    return numbers(found)[:len(need)] == need
+
+
+def _titles_found(required: list, titles: list, threshold: float) -> set:
+    """Indexes of the required titles that have a title of their own: one slide
+    title counts for one requirement only, best pairs first."""
+    pairs = sorted((-score, i, j)
+                   for i, req in enumerate(required) for j, title in enumerate(titles)
+                   if (score := _fuzzy_match(req, title)) >= threshold and _numbers_fit(req, title))
+    found, used = set(), set()
+    for _, i, j in pairs:
+        if i not in found and j not in used:
+            found.add(i)
+            used.add(j)
+    return found
+
+
 def check_filename(filename: str, expected: str):
     """What to do about the file name, as one sentence, or None if it fits.
 
@@ -177,7 +204,7 @@ def _text_present(blocks: list, rule: dict, threshold: float) -> bool:
         if fuzzy:
             wanted = (threshold if b['kind'] == 'heading'
                       else max(threshold, PLAIN_HEADING_THRESHOLD))
-            if _fuzzy_match(needle, text) >= wanted:
+            if _fuzzy_match(needle, text) >= wanted and _numbers_fit(needle, text):
                 return True
     return False
 
@@ -353,8 +380,10 @@ def _check_presentation(file_bytes: bytes, ext: str, config: dict, load_template
     # placeholder, and comparing a required title against all of it scores far
     # below threshold.
     titles = [b['text'] for b in blocks if b['kind'] == 'title']
-    for req in config.get('required_slide_titles', []):
-        if max((_fuzzy_match(req, t) for t in titles), default=0) < threshold:
+    required = config.get('required_slide_titles', [])
+    found = _titles_found(required, titles, threshold)
+    for i, req in enumerate(required):
+        if i not in found:
             issues.append(f'Folie fehlt: „{req}“')
         else:
             matches.append(f'Folie gefunden: „{req}“ ✓')
