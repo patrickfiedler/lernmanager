@@ -282,6 +282,15 @@ main() {
         echo ""
         MIGRATIONS_RUN=true
 
+        # One backup of the state before the first pending migration. The copies
+        # the scripts make themselves can overwrite each other (same second).
+        log_info "Backing up the database..."
+        if ! sudo -u "$APP_USER" "$APP_DIR/venv/bin/python" "$APP_DIR/deploy/backup_db.py" "$CURRENT_COMMIT_SHORT"; then
+            log_error "Database backup failed -- no migration was run"
+            rollback
+        fi
+        echo ""
+
         # Run only pending migrations, in order. The first failure stops the deploy:
         # restarting would put the new code on a database it does not match (it
         # used to log the error and restart anyway; the service came up fine, so
