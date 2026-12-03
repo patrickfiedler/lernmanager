@@ -58,3 +58,12 @@ def test_upload_at_a_later_task_names_the_earlier_one_in_the_response(app, clien
     assert card["open"] and card["open"][-1].startswith("Aus Aufgabe 1: ")
     page = client.get("/schueler/thema/testthema?aufgabe=2").get_data(as_text=True)
     assert "Aus Aufgabe 1" in page.replace("&#34;", '"') or "Aus Aufgabe 1" in page
+
+
+def test_the_same_count_with_another_target_is_one_point():
+    lines = gate_card._from_earlier_tasks(
+        ["Zu wenig Formeln (0, erwartet: 8)"],
+        [("Zu wenig Formeln (0, erwartet: 6)", "4"),
+         ("Zu wenig Diagramme (0, erwartet: 1)", "5"),
+         ("Zu wenig Diagramme (0, erwartet: 2)", "6")])
+    assert lines == ["Aus Aufgabe 5: Zu wenig Diagramme (0, erwartet: 1)"]

@@ -5,6 +5,7 @@ file of the topic each time, so they cannot go stale and survive any reload
 (spec docs/shared/lernmanager/2026-12-03-abgabe-karte-spec.md § 3).
 """
 import json
+import re
 
 import artifact_checker
 
@@ -68,12 +69,16 @@ def _from_earlier_tasks(own, earlier):
 
     own = this card's open points; earlier = [(point, task label)] in task order.
     A point appears once: not at all if the card already lists it, and with the
-    first task that asked for it otherwise.
+    first task that asked for it otherwise. "Zu wenig Formeln (0, erwartet: 6)"
+    and "(0, erwartet: 8)" are the same point; the card's own number counts.
     """
-    seen = set(own)
+    def kind(point):
+        return re.sub(r' \(\d+, erwartet: \d+\)', '', point)
+
+    seen = {kind(p) for p in own}
     lines = []
     for point, task_label in earlier:
-        if point not in seen:
-            seen.add(point)
+        if kind(point) not in seen:
+            seen.add(kind(point))
             lines.append(f'Aus Aufgabe {task_label}: {point}')
     return lines
