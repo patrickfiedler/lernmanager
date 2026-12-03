@@ -6332,7 +6332,10 @@ def student_toggle_subtask(slug, position):
         )
         return jsonify({'status': 'ok', 'task_complete': True})
 
-    return jsonify({'status': 'ok', 'task_complete': False})
+    # Every tick set, only the final check missing: the page has to say so now.
+    held = bool(erledigt and models.pending_final_gate(student_task_id)
+                and models.check_task_completion(student_task_id, ignore_final_gate=True))
+    return jsonify({'status': 'ok', 'task_complete': False, 'held': held})
 
 
 @app.route('/schueler/thema/<slug>/aufgabe/<int:position>/schritte', methods=['POST'])

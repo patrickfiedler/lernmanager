@@ -202,3 +202,23 @@ def test_the_failed_attempt_stays_on_record_for_the_teacher(app, client, tmp_pat
 
     attempts = models.get_artifact_gate_attempts_for_student(student_id)
     assert any(not a["passed"] for a in attempts)
+
+
+# --- 3. a held or closed Thema says so ---
+
+def test_ticking_a_held_thema_asks_the_page_to_reload(app, client, tmp_path):
+    student_id, *_ = _capstone_setup(app, tmp_path, "capstone_held")
+    _login(client, student_id)
+    tick = client.post("/schueler/thema/testthema/aufgabe/1", json={"erledigt": True}).get_json()
+    assert tick["task_complete"] is False and tick["held"] is True
+
+
+def test_a_finished_thema_without_a_quiz_says_so(app, client, tmp_path):
+    student_id, *_ = _capstone_setup(app, tmp_path, "capstone_done")
+    _login(client, student_id)
+    _upload(client, PASS_BODY)
+    tick = client.post("/schueler/thema/testthema/aufgabe/1", json={"erledigt": True}).get_json()
+    assert tick["task_complete"] is True
+    page = client.get("/schueler/thema/testthema").get_data(as_text=True)
+    assert "Thema abgeschlossen." in page
+

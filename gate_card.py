@@ -33,7 +33,8 @@ def view(subtasks, index, stored, prepare_gate, load_template, label, brake=Fals
 
     stored = (filename, bytes, last_subtask_id) of the topic's file, or None.
     prepare_gate(config) adds the template's placeholders; label(position) names
-    an earlier task. A card beyond the highest upload has not been checked yet.
+    an earlier task. A card beyond the highest upload has not been checked yet,
+    unless it holds the Thema and its Aufgabe is ticked.
     """
     card = {'file': False, 'brake': brake, 'next': [], 'open': [], 'met': []}
     gate = _gate(subtasks[index])
@@ -41,7 +42,9 @@ def view(subtasks, index, stored, prepare_gate, load_template, label, brake=Fals
         return card
     filename, file_bytes, last_subtask_id = stored
     highest = checked_up_to(subtasks, last_subtask_id)
-    if index > highest:
+    # The holding check speaks as soon as its Aufgabe is ticked, upload there or not:
+    # otherwise the Thema stays open and no card says why.
+    if index > highest and not (brake and subtasks[index].get('erledigt')):
         return card
 
     def check(config):
@@ -54,7 +57,7 @@ def view(subtasks, index, stored, prepare_gate, load_template, label, brake=Fals
     card['open'] = _unique(([] if brake else details) + own.get('warnings', []))
     card['met'] = [m.removesuffix(' ✓').replace(' gefunden: ', ' ') for m in own.get('matches', [])]
     # The newest card also says what the growing file no longer does for earlier tasks.
-    if index == highest:
+    if index >= highest:
         earlier = []
         for i, subtask in enumerate(subtasks[:index]):
             config = _gate(subtask)

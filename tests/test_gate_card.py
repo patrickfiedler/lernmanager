@@ -21,6 +21,17 @@ def test_cards_up_to_the_highest_upload_are_checked():
     assert not _view(subs, 2, last=1)["file"]
 
 
+def test_the_holding_check_speaks_once_its_aufgabe_is_ticked():
+    """Upload at an earlier card, then all ticks: the final card must name what is missing."""
+    subs = [_sub(1, ["Zwei"], passed=1), _sub(2, ["Drei"])]
+    stored = ("a.docx", make_docx("<w:p><w:r><w:t>Zwei</w:t></w:r></w:p>"), 1)
+    def held():
+        return gate_card.view(subs, 1, stored, lambda g: g, lambda n: None, str, brake=True)
+    assert not held()["file"], "not reached yet: nothing to nag about"
+    subs[1]["erledigt"] = 1
+    assert held()["file"] and held()["next"]
+
+
 def test_newest_card_names_what_broke_earlier_once():
     subs = [_sub(1, ["Eins"], 1), _sub(2, ["Eins"], 1), _sub(3, ["Eins"], 1), _sub(4, ["Zwei"])]
     card = _view(subs, 3, last=4)
