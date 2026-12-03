@@ -4,7 +4,8 @@
 #
 # This script updates an existing Lernmanager installation by pulling
 # the latest code from GitHub and restarting the service. It automatically
-# rolls back if a migration fails or the service fails to start.
+# rolls back if any step fails after the new code was pulled. The database is
+# not rolled back (backup: deploy/backup_db.py).
 #
 # Usage:
 #   sudo ./update.sh                          # Run locally on server
@@ -16,7 +17,7 @@
 #   - Internet connectivity
 #
 
-set -e  # Exit on error
+set -eE  # Exit on error; -E: functions inherit the ERR trap
 set -o pipefail  # Catch errors in pipes
 
 # Configuration
@@ -39,6 +40,9 @@ log_error() { echo -e "${RED}[ERROR]${NC} $1"; }
 log_step() { echo -e "\n${BLUE}=== $1 ===${NC}"; }
 
 # Variables for rollback and tracking
+# The flags are set *before* their step runs: a step that fails halfway has
+# already changed something.
+CODE_CHANGED=false
 CURRENT_COMMIT=""
 NEW_COMMIT=""
 DEPS_UPDATED=false
@@ -56,29 +60,45 @@ check_root() {
 
 # Rollback function
 rollback() {
-    log_error "Deployment failed, initiating rollback..."
+    # Inside $(...) only fail: the trap fires again in the main shell
+    if [ "$BASH_SUBSHELL" -gt 0 ]; then
+        exit 1
+    fi
+
+    # From here on try every step, whatever the previous one did
+    trap - ERR
+    set +e
+
+    log_error "Deployment failed"
+    if [ "$CODE_CHANGED" = false ]; then
+        log_info "Nothing was changed yet, the service keeps running"
+        exit 1
+    fi
+
+    log_error "Initiating rollback..."
+    local failed=()
 
     cd "$APP_DIR"
 
     # Rollback git
     log_info "Reverting to commit $CURRENT_COMMIT..."
-    sudo -u "$APP_USER" git reset --hard "$CURRENT_COMMIT"
+    sudo -u "$APP_USER" git reset --hard "$CURRENT_COMMIT" || failed+=("code")
 
     # Rollback dependencies if they were updated
     if [ "$DEPS_UPDATED" = true ]; then
         log_info "Restoring previous dependencies..."
-        sudo -u "$APP_USER" "$APP_DIR/venv/bin/pip" install --quiet -r "$APP_DIR/requirements.txt"
+        sudo -u "$APP_USER" "$APP_DIR/venv/bin/pip" install --quiet -r "$APP_DIR/requirements.txt" || failed+=("dependencies")
     fi
 
     # Rollback systemd service if it was updated
     if [ "$SERVICE_UPDATED" = true ]; then
         log_info "Restoring previous systemd service..."
-        sudo -u "$APP_USER" git show "$CURRENT_COMMIT:deploy/lernmanager.service" > /tmp/lernmanager.service.rollback
-
         # No need to preserve secrets - they're in .env file!
-        cp /tmp/lernmanager.service.rollback "$SYSTEMD_SERVICE"
-        rm /tmp/lernmanager.service.rollback
-        systemctl daemon-reload
+        sudo -u "$APP_USER" git show "$CURRENT_COMMIT:deploy/lernmanager.service" > /tmp/lernmanager.service.rollback \
+            && cp /tmp/lernmanager.service.rollback "$SYSTEMD_SERVICE" \
+            && systemctl daemon-reload \
+            || failed+=("systemd service")
+        rm -f /tmp/lernmanager.service.rollback
     fi
 
     # Restart service
@@ -87,16 +107,19 @@ rollback() {
     sleep 3
 
     # Verify rollback
-    if systemctl is-active --quiet lernmanager; then
+    if ! systemctl is-active --quiet lernmanager; then
+        failed+=("service start")
+    fi
+
+    if [ ${#failed[@]} -eq 0 ]; then
         log_info "✓ Rollback successful, service is running"
         log_info "Current commit: $(git rev-parse --short HEAD)"
         exit 1
-    else
-        log_error "✗ CRITICAL: Rollback failed, service still not starting"
-        log_error "Manual intervention required"
-        log_error "View logs: journalctl -u lernmanager -n 50"
-        exit 2
     fi
+    log_error "✗ CRITICAL: Rollback incomplete, failed: $(IFS=,; echo "${failed[*]}")"
+    log_error "Manual intervention required"
+    log_error "View logs: journalctl -u lernmanager -n 50"
+    exit 2
 }
 
 # Set trap for errors
@@ -209,11 +232,12 @@ main() {
     rm -f /tmp/git_fetch.log
 
     log_info "Resetting to origin/$BRANCH..."
+    CODE_CHANGED=true
     if ! sudo -u "$APP_USER" git reset --hard "origin/$BRANCH" 2>&1 | tee /tmp/git_reset.log; then
         log_error "Git reset failed. Output:"
         cat /tmp/git_reset.log
         rm -f /tmp/git_reset.log
-        exit 1
+        rollback
     fi
     rm -f /tmp/git_reset.log
 
@@ -236,8 +260,8 @@ main() {
     log_step "Step 4/8: Checking Dependencies"
     if git diff --name-only "$CURRENT_COMMIT" "$NEW_COMMIT" | grep -q "^requirements.txt$"; then
         log_info "requirements.txt changed, updating dependencies..."
-        sudo -u "$APP_USER" "$APP_DIR/venv/bin/pip" install --quiet -r "$APP_DIR/requirements.txt"
         DEPS_UPDATED=true
+        sudo -u "$APP_USER" "$APP_DIR/venv/bin/pip" install --quiet -r "$APP_DIR/requirements.txt"
         log_info "Dependencies updated successfully"
     else
         log_info "No changes to requirements.txt"
@@ -249,10 +273,10 @@ main() {
         log_info "Systemd service file changed, updating..."
 
         # Copy new service file (secrets are in .env, not in service file)
+        SERVICE_UPDATED=true
         cp "$APP_DIR/deploy/lernmanager.service" "$SYSTEMD_SERVICE"
 
         systemctl daemon-reload
-        SERVICE_UPDATED=true
         log_info "Systemd service updated successfully"
     else
         log_info "No changes to systemd service"
