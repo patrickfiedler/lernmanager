@@ -595,6 +595,12 @@ def _named(refs: list) -> str:
     return shown + (' …' if len(refs) > _MAX_NAMED_CELLS else '')
 
 
+def _place(sheet, refs: list) -> str:
+    """'Blatt „Auswertung“, Felder H5 bis H11', in words a student can follow."""
+    cells = f'Feld {refs[0]}' if len(refs) == 1 else f'Felder {refs[0]} bis {refs[-1]}'
+    return f'Blatt „{sheet}“, {cells}' if sheet else cells
+
+
 def _check_cell_ranges(cells: list, config: dict, load_template,
                        issues: list, matches: list, warnings: list):
     """formulas_rows_of: "A" = a formula in every row of the range whose cell in
@@ -627,7 +633,12 @@ def _check_cell_ranges(cells: list, config: dict, load_template,
             warnings.append(f"Bereich {rule!r} kann nicht geprüft werden")
             continue
         sheet, label, refs = parsed
-        where = f'{sheet} {label}' if sheet else label
+        place = _place(sheet, refs)
+        # `name` (optional) says what belongs there: „Anzahl je Verkehrsmittel“.
+        name = str(rule.get('name') or '').strip()
+        subject = f'„{name}“ ({place})' if name else place
+        # met points stay short, they sit side by side on the card
+        short = f'„{name}“' if name else (f'{sheet} {label}' if sheet else label)
         here = {b['ref']: b for b in cells if _on_sheet(b, sheet)}
 
         need = rule.get('formulas')
@@ -636,10 +647,10 @@ def _check_cell_ranges(cells: list, config: dict, load_template,
             if len(have) < need:
                 missing = [f'{r} (getippt)' if r in here else r
                            for r in refs if r not in have]
-                issues.append(f"In {where} fehlen noch Formeln "
-                              f"({len(have)} von {need}): {_named(missing)}")
+                issues.append(f"{subject}: Es fehlen noch Formeln "
+                              f"({len(have)} von {need}). Ohne Formel: {_named(missing)}")
             else:
-                matches.append(f"{where}: {_plural(len(have), 'Formel', 'Formeln')} ✓")
+                matches.append(f"{short}: {_plural(len(have), 'Formel', 'Formeln')} ✓")
 
         key_col = str(rule.get('formulas_rows_of') or '').strip().upper()
         if key_col:
@@ -650,12 +661,12 @@ def _check_cell_ranges(cells: list, config: dict, load_template,
             missing = [f'{r} (getippt)' if r in here else r
                        for r in rows if 'formula' not in here.get(r, {})]
             if not rows:
-                issues.append(f"In {where}: in Spalte {key_col} stehen noch keine Daten")
+                issues.append(f"{subject}: In Spalte {key_col} stehen noch keine Daten")
             elif missing:
-                issues.append(f"In {where} fehlen noch Formeln ({len(rows) - len(missing)} von "
-                              f"{len(rows)} Datenzeilen): {_named(missing)}")
+                issues.append(f"{subject}: Es fehlen noch Formeln ({len(rows) - len(missing)} von "
+                              f"{len(rows)} Datenzeilen). Ohne Formel: {_named(missing)}")
             else:
-                matches.append(f"{where}: Formel in allen {len(rows)} Datenzeilen ✓")
+                matches.append(f"{short}: Formel in allen {len(rows)} Datenzeilen ✓")
 
         need = rule.get('filled')
         if need:
@@ -664,10 +675,13 @@ def _check_cell_ranges(cells: list, config: dict, load_template,
             have = [r for r in refs if r in here and base.get(r) != content(here[r])]
             if len(have) < need:
                 missing = [r for r in refs if r not in have]
-                issues.append(f"In {where} fehlt noch etwas "
-                              f"({len(have)} von {need} ausgefüllt): {_named(missing)}")
+                if need >= len(refs):   # all wanted: naming the empty ones helps
+                    issues.append(f"{subject}: Hier fehlt noch etwas. Noch leer: {_named(missing)}")
+                else:
+                    issues.append(f"{subject}: Fülle mindestens "
+                                  f"{_plural(need, 'Feld', 'Felder')} aus (bisher {len(have)})")
             else:
-                matches.append(f"{where} ausgefüllt ✓")
+                matches.append(f"{short} ausgefüllt ✓")
 
 
 def _check_scratch(file_bytes: bytes, config: dict) -> dict:

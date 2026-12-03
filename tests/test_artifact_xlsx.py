@@ -208,7 +208,8 @@ def test_cells_formulas_names_typed_and_empty_cells():
     result = artifact_checker.check_gate(FILLED, 'n.xlsx', gate)
     assert not result['passed']
     assert result['details'] == [
-        'In Noten B2:B5 fehlen noch Formeln (1 von 3): B2 (getippt), B3 (getippt), B5']
+        'Blatt „Noten“, Felder B2 bis B5: Es fehlen noch Formeln (1 von 3). '
+        'Ohne Formel: B2 (getippt), B3 (getippt), B5']
 
     gate['cells'][0] = {'range': 'noten!B4:C4', 'formulas': 2}   # sheet name ignores case
     result = artifact_checker.check_gate(FILLED, 'n.xlsx', gate)
@@ -221,7 +222,11 @@ def test_cells_filled_does_not_count_template_cells():
     load = lambda name: TEMPLATE
     result = artifact_checker.check_gate(FILLED, 'n.xlsx', gate, load)
     # A1, B1 are the template's; only A2, B2 are the student's.
-    assert result['details'] == ['In Noten A1:B2 fehlt noch etwas (2 von 3 ausgefüllt): A1, B1']
+    assert result['details'] == [
+        'Blatt „Noten“, Felder A1 bis B2: Fülle mindestens 3 Felder aus (bisher 2)']
+    named = {**gate, 'cells': [{'range': 'Noten!A1:B2', 'filled': 4, 'name': 'Deine Noten'}]}
+    assert artifact_checker.check_gate(FILLED, 'n.xlsx', named, load)['details'] == [
+        '„Deine Noten“ (Blatt „Noten“, Felder A1 bis B2): Hier fehlt noch etwas. Noch leer: A1, B1']
 
     gate['cells'][0]['filled'] = 2
     assert artifact_checker.check_gate(FILLED, 'n.xlsx', gate, load)['passed']
@@ -257,12 +262,12 @@ def test_formulas_rows_of_follows_class_size():
 
     # 25 rows, formula only copied to D9: the fixed count check would pass this.
     result = artifact_checker.check_gate(_class_sheet(25, 9), 'n.xlsx', gate)
-    assert result['details'] == ['In Noten D2:D41 fehlen noch Formeln (8 von 25 Datenzeilen): '
-                                 'D10 (getippt), D11 (getippt), D12 (getippt), D13 (getippt), '
-                                 'D14 (getippt), D15 (getippt) …']
+    assert result['details'] == ['Blatt „Noten“, Felder D2 bis D41: Es fehlen noch Formeln '
+                                 '(8 von 25 Datenzeilen). Ohne Formel: D10 (getippt), D11 (getippt), '
+                                 'D12 (getippt), D13 (getippt), D14 (getippt), D15 (getippt) …']
 
     result = artifact_checker.check_gate(make_xlsx([('A1', 'Minuten', None)]), 'n.xlsx', gate)
-    assert result['details'] == ['In Noten D2:D41: in Spalte A stehen noch keine Daten']
+    assert result['details'] == ['Blatt „Noten“, Felder D2 bis D41: In Spalte A stehen noch keine Daten']
 
 
 def test_import_accepts_formulas_rows_of():
