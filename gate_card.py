@@ -1,0 +1,79 @@
+"""What an upload card shows about the stored file.
+
+Nothing here is saved: the deterministic points are computed from the one stored
+file of the topic each time, so they cannot go stale and survive any reload
+(spec docs/shared/lernmanager/2026-12-03-abgabe-karte-spec.md § 3).
+"""
+import json
+
+import artifact_checker
+
+
+def _gate(subtask):
+    try:
+        gate = json.loads(subtask.get('artifact_gate_json') or '')
+    except (json.JSONDecodeError, TypeError):
+        return None
+    return gate if isinstance(gate, dict) else None
+
+
+def checked_up_to(subtasks, last_subtask_id):
+    """Index of the highest task the student has uploaded at, or -1."""
+    used = [i for i, s in enumerate(subtasks)
+            if _gate(s) and (s.get('artifact_gate_passed') is not None
+                             or s['id'] == last_subtask_id)]
+    return max(used, default=-1)
+
+
+def view(subtasks, index, stored, prepare_gate, load_template, label):
+    """Card state of subtasks[index] as {'file': bool, 'open': [...], 'met': [...]}.
+
+    stored = (filename, bytes, last_subtask_id) of the topic's file, or None.
+    prepare_gate(config) adds the template's placeholders; label(position) names
+    an earlier task. A card beyond the highest upload has not been checked yet.
+    """
+    card = {'file': False, 'open': [], 'met': []}
+    gate = _gate(subtasks[index])
+    if not gate or not stored:
+        return card
+    filename, file_bytes, last_subtask_id = stored
+    highest = checked_up_to(subtasks, last_subtask_id)
+    if index > highest:
+        return card
+
+    def check(config):
+        return artifact_checker.check_gate(file_bytes, filename, prepare_gate(config), load_template)
+
+    own = check(gate)
+    card['file'] = True
+    card['open'] = _unique(own.get('details', []) + own.get('warnings', []))
+    card['met'] = [m.removesuffix(' ✓').replace(' gefunden: ', ' ') for m in own.get('matches', [])]
+    # The newest card also says what the growing file no longer does for earlier tasks.
+    if index == highest:
+        earlier = []
+        for i, subtask in enumerate(subtasks[:index]):
+            config = _gate(subtask)
+            if config:
+                earlier += [(p, label(i + 1)) for p in check(config).get('details', [])]
+        card['open'] += _from_earlier_tasks(card['open'], earlier)
+    return card
+
+
+def _unique(points):
+    return list(dict.fromkeys(points))
+
+
+def _from_earlier_tasks(own, earlier):
+    """Lines for requirements of earlier tasks that the current file does not meet.
+
+    own = this card's open points; earlier = [(point, task label)] in task order.
+    A point appears once: not at all if the card already lists it, and with the
+    first task that asked for it otherwise.
+    """
+    seen = set(own)
+    lines = []
+    for point, task_label in earlier:
+        if point not in seen:
+            seen.add(point)
+            lines.append(f'Aus Aufgabe {task_label}: {point}')
+    return lines

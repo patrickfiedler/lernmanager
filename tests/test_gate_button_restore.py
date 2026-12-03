@@ -43,23 +43,13 @@ def test_one_implementation_wired_for_both_gates():
         f"expected the capstone and inline gates to share the body, found {calls}"
 
 
-def test_every_hide_is_matched_by_a_restore():
-    """One success branch hides the button; one change handler brings it back."""
+def test_the_check_button_is_never_hidden():
+    """The card updates in place: a new version is checked without reloading."""
     source = _source()
-    hides = len(re.findall(r"submitBtn\.style\.display\s*=\s*'none'", source))
-    restores = len(re.findall(r"submitBtn\.style\.display\s*=\s*''", source))
-    assert hides == 1, f"expected 1 hide in the shared body, found {hides}"
-    assert restores == 1, f"expected 1 restore in the change handler, found {restores}"
-
-
-def test_restore_sits_in_the_file_change_handler():
-    """The restore has to fire when a new file is picked -- that is the moment the
-    student needs the button back. Anywhere else and the reload stays mandatory."""
-    source = _source()
+    assert 'submitBtn.style.display' not in source
     handlers = re.findall(
         r"fileInput\.addEventListener\('change'.*?\}\);", source, re.S)
     assert len(handlers) == 1, f"expected 1 shared change handler, found {len(handlers)}"
-    assert "submitBtn.style.display = ''" in handlers[0]
     assert 'submitBtn.disabled = !name' in handlers[0]
 
 

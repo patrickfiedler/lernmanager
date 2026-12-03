@@ -6,7 +6,6 @@ what Lernmanager sends, how it retries, and what the student page receives.
 """
 import io
 import json
-import re
 import zipfile
 
 import pytest
@@ -253,7 +252,7 @@ def test_overdue_callback_is_fetched(setup, client, monkeypatch):
 def test_topic_page_embeds_feedback_and_kicks(setup, client):
     _upload(client, setup['student_id'])
     setup['kicks'].clear()
-    html = client.get('/schueler/thema/testthema').get_data(as_text=True)
+    html = client.get('/schueler/thema/testthema?aufgabe=2').get_data(as_text=True)
     assert 'id="ai-toast"' in html and '"status": "pending"' in html
     assert setup['kicks'] == [False]
 
@@ -396,7 +395,8 @@ def test_passed_card_folds_away(setup, client):
     _upload(client, setup['student_id'])
     html = client.get('/schueler/thema/testthema?aufgabe=2').get_data(as_text=True)
     assert 'class="btn gate-more-btn"' in html and 'Neue Version hochladen' in html
-    assert re.search(r'id="inline-gate-more" class="gate-more"\s+hidden', html)
+    # green card: renderGateCard folds the upload away
+    assert 'class="gate-card gate-inline mt-2 gate-passed"' in html
 
 
 def test_feedback_keeps_every_criterion_for_the_trial(setup, client):
@@ -414,3 +414,36 @@ def test_feedback_keeps_every_criterion_for_the_trial(setup, client):
         ('Suchversuch 1', 1, 2), ('Quellen', 2, 2)]
     assert 'evidence' not in stored[1]
     assert (_jobs()[0]['rubric_version'], _jobs()[0]['document_sha256']) == ('0123456789abcdef', 'abc')
+
+
+def test_switch_off_means_nothing_sent_and_nothing_shown(setup, client):
+    _upload(client, setup['student_id'])
+    models.set_klasse_ki_rueckmeldung(setup['klasse_id'], False)
+    assert models.due_feedback_jobs() == []
+    html = client.get('/schueler/thema/testthema?aufgabe=2').get_data(as_text=True)
+    assert 'id="ai-toast"' not in html and 'id="ai-feedback"' not in html
+    assert client.get('/schueler/rueckmeldung').get_json() == {'status': None}
+
+
+def test_old_hints_stay_while_the_new_file_is_read(setup, client):
+    _upload(client, setup['student_id'])
+    first = _jobs()[0]['id']
+    models.mark_feedback_sent(first, 'J1')
+    models.import_feedback_result('J1', {'students': [
+        {'student_id': 'schueler.alex', 'hints': [{'criterion': 'x', 'text': 'Alt'}]}]})
+    _upload(client, setup['student_id'])
+    with models.db_session() as conn:
+        task = conn.execute("SELECT student_task_id, subtask_id FROM artifact_feedback_job").fetchone()
+    fb = models.latest_feedback_for_subtask(task['student_task_id'], task['subtask_id'])
+    assert fb['status'] == 'pending' and [h['text'] for h in fb['hints']] == ['Alt']
+
+
+def test_an_upload_that_does_not_pass_gets_hints_too_and_ticks_nothing(setup, client):
+    with client.session_transaction() as sess:
+        sess["student_id"] = setup['student_id']
+    client.post("/schueler/thema/testthema/aufgabe-2/abgabe-pruefen",
+                data={"file": (io.BytesIO(make_docx("<w:p/>")), "x.docx")},
+                content_type="multipart/form-data")
+    assert len(_jobs()) == 1
+    with models.db_session() as conn:
+        assert conn.execute("SELECT SUM(erledigt) FROM student_subtask").fetchone()[0] in (None, 0)

@@ -33,6 +33,7 @@ import llm_grading
 import quiz_grading
 import artifact_processor
 import artifact_checker
+import gate_card
 import feedback_sender
 from permissions import admin_required, staff_required
 import permissions
@@ -6152,7 +6153,6 @@ def student_klasse(slug):
     capstone_gate = None
     capstone_gate_passed = False
     capstone_gate_position = None
-    capstone_gate_llm_feedback = None
     if subtasks and subtasks[-1].get('artifact_gate_json'):
         last = subtasks[-1]
         try:
@@ -6160,9 +6160,6 @@ def student_klasse(slug):
             capstone_gate = last
             capstone_gate_passed = bool(last.get('artifact_gate_passed'))
             capstone_gate_position = len(subtasks)
-            if capstone_gate_passed and last.get('graded_artifact_json'):
-                fb = models.get_artifact_feedback(student_id, last['id'])
-                capstone_gate_llm_feedback = fb['feedback'] if fb else None
         except (json.JSONDecodeError, TypeError):
             pass
 
@@ -6170,36 +6167,34 @@ def student_klasse(slug):
     inline_gate = None
     inline_gate_passed = False
     inline_gate_position = None
-    inline_gate_llm_feedback = None
     if current_subtask and current_subtask.get('artifact_gate_json') and subtasks and current_subtask is not subtasks[-1]:
         try:
             inline_gate = json.loads(current_subtask['artifact_gate_json'])
             inline_gate_passed = bool(current_subtask.get('artifact_gate_passed'))
             inline_gate_position = subtasks.index(current_subtask) + 1
-            # Mirrors the capstone card: each gate card owns the one persisted
-            # feedback display for its own checkpoint.
-            if inline_gate_passed and current_subtask.get('graded_artifact_json'):
-                fb = models.get_artifact_feedback(student_id, current_subtask['id'])
-                inline_gate_llm_feedback = fb['feedback'] if fb else None
         except (json.JSONDecodeError, TypeError, ValueError):
             pass
 
-    ai_feedback = _ai_feedback_view(models.latest_feedback_for_topic(task['id']), subtasks, slug)
-    # Opening the task the hints belong to = seen: the corner notice goes away.
+    # AI hints exist only for a class with the switch on (and the staff sandbox);
+    # off means no box, no waiting line, no pill, nothing sent.
+    ai_on = _ai_feedback_on(student, klasse_id)
     shown = current_subtask or next((s for s in subtasks if not s.get('erledigt')), None)
-    if (ai_feedback and ai_feedback['status'] == 'done' and not ai_feedback['seen']
-            and shown and shown['id'] == ai_feedback['subtask_id']):
-        models.mark_feedback_seen(ai_feedback['id'], student_id)
-        ai_feedback['seen'] = True
+    ai_feedback = None
+    if ai_on and shown:
+        ai_feedback = models.latest_feedback_for_subtask(task['id'], shown['id'])
+        # Opening the task the hints belong to = seen: the corner notice goes away.
+        if ai_feedback and ai_feedback['status'] == 'done' and not ai_feedback['seen']:
+            models.mark_feedback_seen(ai_feedback['id'], student_id)
+            ai_feedback['seen'] = True
     feedback_sender.kick()   # retry what the m920x missed; never waits
 
-    # Latest uploaded artifact file for this unit, if any -- shown as a download link next to
-    # the upload widget. One file per (student, task): units use the "gradual artifact building"
-    # pattern, so every checkpoint in the unit shares the same growing document.
+    # Latest uploaded file of this topic. One file per (student, task): units use the
+    # "gradual artifact building" pattern, every upload card shares the same document.
     unit_artifact_file = models.get_student_artifact_file(student_id, task['task_id']) if task else None
-    artifact_checkpoint_status, artifact_criteria, artifact_llm_feedback, artifact_last_position = _artifact_file_details(
-        unit_artifact_file, subtasks, student, klasse, task['task_id'] if task else None
-    )
+    gate_cards = _gate_cards(unit_artifact_file, subtasks, task['task_id'],
+                             [capstone_gate, current_subtask])
+    if ai_feedback and unit_artifact_file:
+        ai_feedback['older'] = _older_file_date(ai_feedback, unit_artifact_file)
 
     # Clayden-style unit connections (Baut auf / Du erreichst / Führt zu) — plain-text v1
     connections = None
@@ -6253,18 +6248,14 @@ def student_klasse(slug):
                            capstone_gate=capstone_gate,
                            capstone_gate_passed=capstone_gate_passed,
                            capstone_gate_position=capstone_gate_position,
-                           capstone_gate_llm_feedback=capstone_gate_llm_feedback,
                            ai_feedback=ai_feedback,
                            inline_gate=inline_gate,
                            inline_gate_passed=inline_gate_passed,
                            inline_gate_position=inline_gate_position,
-                           inline_gate_llm_feedback=inline_gate_llm_feedback,
                            student_path=student.get('lernpfad') if student else None,
                            unit_artifact_file=unit_artifact_file,
-                           artifact_checkpoint_status=artifact_checkpoint_status,
-                           artifact_criteria=artifact_criteria,
-                           artifact_llm_feedback=artifact_llm_feedback,
-                           artifact_last_position=artifact_last_position,
+                           gate_cards=gate_cards,
+                           ai_on=ai_on,
                            shown_fork=shown_fork,
                            pending_fork_remaining=pending_fork_remaining,
                            fork_dot_positions=fork_dot_positions)
@@ -6518,7 +6509,7 @@ def student_artifact_gate_check(slug, position):
     ext = ('.' + filename.rsplit('.', 1)[-1].lower()) if '.' in filename else ''
     allowed = [fmt.lower() for fmt in gate_config.get('format', [])]
     if allowed and ext not in allowed:
-        return jsonify({'error': f'Erwartet: {", ".join(allowed)}'}), 400
+        return jsonify({'error': f'Wähle eine {"- oder ".join(allowed)}-Datei.'}), 400
 
     file_bytes = f.read()
     format_error = _artifact_format_error(filename, file_bytes)
@@ -6544,6 +6535,12 @@ def student_artifact_gate_check(slug, position):
     models.save_artifact_gate_result(task['id'], subtask['id'], result['passed'])
     models.log_artifact_gate_attempt(student_id, subtask['id'], result['passed'], result.get('details', []))
 
+    fresh = {s['id']: s for s in models.get_student_subtask_progress(task['id'])}
+    subtasks = [fresh[s['id']] for s in subtasks]
+    current = next(s for s in subtasks if s['id'] == subtask['id'])
+    result['card'] = _gate_cards(models.get_student_artifact_file(student_id, task['task_id']),
+                                 subtasks, task['task_id'], [current]).get(subtask['id'])
+
     # No tick here: the student reads the result, acts on it and confirms the
     # Aufgabe themselves (MBI request 2026-12-03, spec § 6).
 
@@ -6551,6 +6548,9 @@ def student_artifact_gate_check(slug, position):
     # service (m920x).
     graded_raw = subtask.get('graded_artifact_json')
     graded = (json.loads(graded_raw) if isinstance(graded_raw, str) else graded_raw) or {}
+    student = models.get_student(student_id) or {}
+    if graded and _ai_feedback_on(student, klasse['id']):
+        result['ai_on'] = True
     if graded:
         skipped = _queue_ai_feedback(student_id, task, klasse, subtask, graded, filename, file_bytes)
         if skipped is None:
@@ -6583,9 +6583,12 @@ def _student_ai_feedback(student_id):
     fb = models.latest_feedback_for_student(student_id)
     if not fb:
         return None
+    student = models.get_student(student_id)
     for klasse in models.get_student_klassen(student_id):
         for t in models.get_all_student_tasks(student_id, klasse['id']):
             if t['id'] == fb['student_task_id']:
+                if not _ai_feedback_on(student, klasse['id']):
+                    return None
                 visible = {s['id'] for s in models.get_visible_subtasks_for_student(
                     student_id, klasse['id'], t['task_id'])}
                 subtasks = [s for s in models.get_student_subtask_progress(t['id'])
@@ -6643,7 +6646,7 @@ def _queue_ai_feedback(student_id, student_task, klasse, subtask, graded, filena
         return 'Aufgabe ohne Bewertungsraster'
     if not models.subtask_unit_slug(subtask['id']):   # the service needs `unit`
         return 'Thema ohne unit_slug'
-    if not student.get('preview_of_admin') and not models.klasse_has_ki_rueckmeldung(klasse['id']):
+    if not _ai_feedback_on(student, klasse['id']):
         return 'Schalter für diese Klasse aus'
     login = _feedback_login(student)
     if not login:
@@ -6678,83 +6681,47 @@ def download_student_artifact(student_id, task_id):
     )
 
 
-def _get_criteria_for_path(graded_artifact, student_path):
-    """Select the best matching criteria array for the student's learning path.
-
-    Cascade: criteria_gipfeltour → criteria_bergweg → criteria (wanderweg baseline).
-    Falls back to the next lower path if the specific array is not defined.
-    """
-    cascade = {
-        'gipfeltour': ['criteria_gipfeltour', 'criteria_bergweg', 'criteria'],
-        'bergweg':    ['criteria_bergweg', 'criteria'],
-        'wanderweg':  ['criteria'],
-        'seilbahn':   ['criteria'],
-    }
-    for key in cascade.get(student_path or 'wanderweg', ['criteria']):
-        if graded_artifact.get(key):
-            return graded_artifact[key]
-    return []
-
-
-def _artifact_file_details(unit_artifact_file, subtasks, student, klasse, task_id=None):
-    """Re-check the stored artifact against each *earlier* checkpoint's structural gate
-    (regression check on the growing document), plus criteria/feedback for the checkpoint
-    it was actually last uploaded for.
-
-    The checkpoint it was last uploaded for is reported separately (last_position) and
-    excluded from checkpoint_status -- its real state is the criteria/llm_feedback below,
-    not a pass/fail dot that would duplicate and contradict that.
-
-    Checkpoint status is always deterministic (no LLM). The criteria/feedback view depends
-    on the klasse's LLM-feedback toggle: when on and a persisted result exists for the last
-    checkpoint, show that graded checklist; otherwise fall back to the plain criteria list.
-    Returns (checkpoint_status: list[{position, passed}], criteria: list[str] | None,
-    llm_feedback: list[dict] | None, last_position: int | None).
-    """
-    if not unit_artifact_file:
-        return [], None, None, None
-
-    upload_dir = _artifact_upload_dir()
-    filepath = os.path.join(upload_dir, unit_artifact_file['disk_filename'])
-    if not os.path.exists(filepath):
-        return [], None, None, None
-
-    last_position = next(
-        (i + 1 for i, st in enumerate(subtasks) if st['id'] == unit_artifact_file['last_subtask_id']), None
-    )
-    if not last_position:
-        return [], None, None, None
-
-    with open(filepath, 'rb') as f:
-        stored_bytes = f.read()
-
-    checkpoint_status = []
-    for i, st in enumerate(subtasks[:last_position - 1]):
-        gate_raw = st.get('artifact_gate_json')
-        if not gate_raw:
+def _gate_cards(unit_artifact_file, subtasks, task_id, wanted):
+    """{subtask_id: card state} for the upload cards on this page (gate_card.view)."""
+    stored = None
+    if unit_artifact_file:
+        path = os.path.join(_artifact_upload_dir(), unit_artifact_file['disk_filename'])
+        if os.path.exists(path):
+            with open(path, 'rb') as f:
+                stored = (unit_artifact_file['original_filename'], f.read(),
+                          unit_artifact_file['last_subtask_id'])
+    cards = {}
+    for subtask in wanted:
+        if not subtask or subtask not in subtasks or not subtask.get('artifact_gate_json'):
             continue
         try:
-            gate_config = json.loads(gate_raw)
-            check = artifact_checker.check_gate(stored_bytes, unit_artifact_file['original_filename'],
-                                                gate_config, _template_loader(task_id))
-            checkpoint_status.append({'position': i + 1, 'passed': check['passed']})
-        except (json.JSONDecodeError, TypeError):
-            pass
+            cards[subtask['id']] = gate_card.view(
+                subtasks, subtasks.index(subtask), stored,
+                lambda config: _with_template_placeholders(config, task_id),
+                _template_loader(task_id),
+                lambda position: aufgabe_label_filter(position, subtasks))
+        except Exception as e:   # a file the checker chokes on must not take the page down
+            print(f"gate card for subtask {subtask['id']}: {e}")
+    return cards
 
-    criteria = None
-    last_subtask = subtasks[last_position - 1]
-    if last_subtask.get('graded_artifact_json'):
-        try:
-            ga = json.loads(last_subtask['graded_artifact_json'])
-            student_path = (student or {}).get('lernpfad') or 'wanderweg'
-            criteria = _get_criteria_for_path(ga, student_path) or None
-        except (json.JSONDecodeError, TypeError):
-            pass
 
-    fb = models.get_artifact_feedback((student or {}).get('id'), last_subtask['id'])
-    llm_feedback = fb['feedback'] if fb else None
+def _ai_feedback_on(student, klasse_id):
+    """AI hints are shown and sent only with the class switch on. A staff sandbox
+    account skips it: it sits in its own class and holds no student data."""
+    return bool((student or {}).get('preview_of_admin')
+                or models.klasse_has_ki_rueckmeldung(klasse_id))
 
-    return checkpoint_status, criteria, llm_feedback, last_position
+
+def _older_file_date(feedback, unit_artifact_file):
+    """„26.11., 11:05" when these hints describe an older file than the one in the
+    card header (a newer upload happened at another task), else None."""
+    if feedback['hints_subtask_upload'] is None or \
+            unit_artifact_file['last_subtask_id'] == feedback['subtask_id']:
+        return None
+    sent = feedback['hints_subtask_upload']
+    if sent.replace('T', ' ') >= unit_artifact_file['uploaded_at'].replace('T', ' '):
+        return None
+    return f'{sent[8:10]}.{sent[5:7]}., {sent[11:16]} Uhr'
 
 
 def _handle_quiz(student_id, student, task, slug, quiz_json_str, subtask_id=None, position=None):

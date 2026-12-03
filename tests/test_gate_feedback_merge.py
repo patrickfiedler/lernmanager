@@ -6,8 +6,6 @@ six `matches` displayed none of them, because the client chose between two resul
 """
 import io
 import json
-import os
-import re
 import pytest
 import config
 import models
@@ -29,9 +27,6 @@ GRADED_CONFIG = {
 BODY = ('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
         '<w:r><w:t>Fachraumregeln</w:t></w:r></w:p>'
         '<w:p><w:r><w:t>Keine Getränke am PC.</w:t></w:r></w:p>')
-
-TEMPLATE = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-                        'templates', 'student', 'klasse.html')
 
 
 def _student_with_gate_and_criteria(app, tmp_path):
@@ -85,27 +80,11 @@ def test_wrong_name_is_a_warning_whether_the_content_passes_or_not(
     assert result["warnings"][0].startswith("Benenne deine Datei so")
 
 
-def _source():
-    with open(TEMPLATE, encoding="utf-8") as f:
-        return f.read()
+def test_response_card_lists_open_points_and_hits_together(app, client, tmp_path):
+    student_id, *_ = _student_with_gate_and_criteria(app, tmp_path)
+    card = _post_upload(client, student_id, BODY, "falsch.docx").get_json()["card"]
 
-
-def test_client_merges_instead_of_choosing():
-    """Source-level guard: no Flask response reveals what the card rendered. Since
-    2026-11-29 every upload result goes through gateOpenItems() into the card's one
-    box (fillFeedbackBox)."""
-    source = _source()
-    assert "function gateOpenItems(" in source
-    assert len(re.findall(r"= gateOpenItems\(data\)", source)) == 1, \
-        "one call in the shared gate body, pass and fail alike"
-
-
-def test_merge_keeps_gate_hits_first():
-    """Blocking gate points first, then the soft warnings. The browser has no
-    filename check of its own: the server's is the only one."""
-    source = _source()
-    fn = re.search(r"function gateOpenItems\(data\) \{(.*?)\n\}", source, re.S)
-    assert fn, "gateOpenItems not found"
-    body = fn.group(1)
-    assert body.index("data.details") < body.index("data.warnings")
-    assert "filenameItem" not in source
+    assert card["file"] is True
+    assert card["open"][0].startswith("Benenne deine Datei so")
+    assert len(card["met"]) == 2
+    assert not any(m.endswith("✓") for m in card["met"])

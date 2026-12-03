@@ -1,40 +1,24 @@
-{# One upload card, used for the inline gate and the capstone gate (they were two
-   near-copies). Variables: g_card_id, g_prefix (element id prefix, the JS keys on it),
-   g_extra_class, g_passed, g_formats, g_position, g_intro, g_llm_feedback, g_subtask_id.
+{# One upload card, used for the inline gate and the capstone gate. Variables:
+   g_card_id, g_prefix (element id prefix, the JS keys on it), g_extra_class,
+   g_formats, g_position, g_card (gate_card.view or None), g_subtask_id.
 
-   Passed: one header row (status, file as download link, „Neue Version hochladen"),
-   the upload folds out below it (Patrick 2026-11-29).
-
-   One feedback box per card (.ai-feedback-box, filled by fillFeedbackBox): open points
-   of the gate and the file name check, then the grading service's hints, as one list.
-   Students need not know which part of the app found what; things that are fine are
-   not listed. data-gate-items = the open points known at page load (stored file name
-   check, earlier tasks the current file no longer meets). #}
-{% set gate_items = [] %}
-{% for it in (g_llm_feedback or []) if not it.passed %}
-{% set _ = gate_items.append(it.hint or (it.criterion ~ '. ' ~ (it.note or ''))) %}
-{% endfor %}
-{% for cp in (artifact_checkpoint_status or []) if not cp.passed %}
-{% set _ = gate_items.append('Deine Datei erfüllt Aufgabe ' ~ (cp.position | aufgabe_label(subtasks)) ~ ' nicht mehr.') %}
-{% endfor %}
-<div id="{{ g_card_id }}" class="gate-card{% if g_extra_class %} {{ g_extra_class }}{% endif %} mt-2 {% if g_passed %}gate-passed{% else %}gate-ready{% endif %}">
+   The server only delivers the state (data-card); renderGateCard in klasse.html
+   draws header, box and upload fold, on page load and after every upload alike. #}
+{% set state = g_card or {'file': false, 'open': [], 'met': []} %}
+<div id="{{ g_card_id }}" class="gate-card{% if g_extra_class %} {{ g_extra_class }}{% endif %} mt-2 {% if state.file and not state.open %}gate-passed{% else %}gate-ready{% endif %}">
     <div class="gate-head-row">
-        <div class="gate-header">{% if g_passed %}📎 Abgabe geprüft ✓{% else %}📎 Datei prüfen{% endif %}</div>
-        {% if unit_artifact_file %}
-        <a class="gate-summary-file" href="{{ url_for('download_student_artifact', student_id=student.id, task_id=task.task_id) }}"
-           title="Herunterladen">📄 {{ unit_artifact_file.original_filename }}</a>
-        {% endif %}
-        {% if g_passed %}
+        <div class="gate-header">📎 Datei prüfen</div>
+        <a class="gate-summary-file" title="Herunterladen"
+           {% if unit_artifact_file and state.file %}href="{{ url_for('download_student_artifact', student_id=student.id, task_id=task.task_id) }}">📄 {{ unit_artifact_file.original_filename }}{% else %}href="#" hidden>{% endif %}</a>
         <button type="button" class="btn gate-more-btn" aria-expanded="false"
-                aria-controls="{{ g_prefix }}-more">Neue Version hochladen</button>
-        {% endif %}
+                aria-controls="{{ g_prefix }}-more" hidden>Neue Version hochladen</button>
     </div>
     <div class="ai-feedback-box mt-2" data-subtask-id="{{ g_subtask_id }}"
-         data-gate-items="{{ gate_items|tojson|forceescape }}"
+         data-card="{{ state|tojson|forceescape }}"
          {% if ai_feedback and ai_feedback.subtask_id == g_subtask_id %}id="ai-feedback"{% endif %}
          style="display:none;"></div>
-    <div id="{{ g_prefix }}-more" class="gate-more" {% if g_passed %}hidden{% endif %}>
-        {% if not g_passed %}<p class="gate-desc">{{ g_intro }}</p>{% endif %}
+    <div id="{{ g_prefix }}-more" class="gate-more">
+        <p class="gate-desc">Lade deine aktuelle Datei hoch, um deinen Fortschritt zu überprüfen.</p>
         <div class="gate-upload-row">
             <input type="file" id="{{ g_prefix }}-file-input" class="artifact-file-input"
                    {% if g_formats %}accept="{{ g_formats|join(',') }}"{% endif %}>

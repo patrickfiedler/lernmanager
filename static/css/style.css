@@ -1957,6 +1957,10 @@ body.easy-reading-mode .step-box {
 .ai-feedback-head { font-weight: 600; font-size: 1rem; margin-bottom: 0.4rem; }
 .ai-feedback-box ul { margin: 0.25rem 0 0.5rem 1.25rem; }
 .ai-feedback-box li { margin-bottom: 0.35rem; }
+.ai-feedback-box ul.gate-met { list-style: none; margin-left: 0; padding-left: 0; display: flex; flex-wrap: wrap; gap: 0.15rem 1.25rem; color: #15803d; font-size: 0.875rem; }
+.ai-feedback-box ul.gate-met li { margin: 0; }
+.ai-feedback-box ul.gate-met li::before { content: "✓ "; font-weight: 700; }
+.gate-summary-file[hidden], .gate-more-btn[hidden], .gate-more[hidden] { display: none; }
 .ai-feedback-box p { font-size: 0.875rem; color: #374151; margin: 0.25rem 0; }
 .ai-feedback-note { font-size: 0.875rem; color: #1d4ed8; margin: 0.4rem 0; }
 

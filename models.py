@@ -10693,6 +10693,10 @@ def due_feedback_jobs():
             "SELECT j.*, t.unit_slug AS unit FROM artifact_feedback_job j "
             "LEFT JOIN subtask s ON s.id = j.subtask_id LEFT JOIN task t ON t.id = s.task_id "
             "WHERE j.status = 'pending' "
+            "AND (EXISTS (SELECT 1 FROM student_task st JOIN klasse k ON k.id = st.klasse_id "
+            "             WHERE st.id = j.student_task_id AND k.ki_rueckmeldung = 1) "
+            "     OR EXISTS (SELECT 1 FROM student p WHERE p.id = j.student_id "
+            "                AND p.preview_of_admin IS NOT NULL)) "
             "AND (j.next_attempt_at IS NULL OR j.next_attempt_at <= ?) "
             "ORDER BY j.id", (_feedback_time(),)).fetchall()]
 
@@ -10804,9 +10808,9 @@ def mark_feedback_poll_later(job_row_id):
             (job_row_id, _feedback_time(-3600 * FEEDBACK_GIVE_UP_HOURS)))
 
 
-def latest_feedback_for_topic(student_task_id):
-    """The newest feedback of this topic, for the box in its upload card, or None."""
-    return _latest_feedback("student_task_id = ?", student_task_id)
+def latest_feedback_for_subtask(student_task_id, subtask_id):
+    """The newest feedback of one task, for the box in its upload card, or None."""
+    return _latest_feedback("student_task_id = ? AND subtask_id = ?", student_task_id, subtask_id)
 
 
 def latest_feedback_for_student(student_id):
@@ -10815,16 +10819,25 @@ def latest_feedback_for_student(student_id):
     return _latest_feedback("student_id = ?", student_id)
 
 
-def _latest_feedback(where, value):
-    """Returns {id, status, student_task_id, task_pos, subtask_id, hints, offline, seen}
-    of the newest upload only: an older upload's hints describe a file the student
-    has since replaced. 'superseded' never is the newest row; 'not_covered' hides
-    everything (the rubric has no feedback for that task)."""
+def _latest_feedback(where, *values):
+    """Returns {id, status, student_task_id, task_pos, subtask_id, hints,
+    hints_subtask_upload, offline, seen} of the newest upload. While that one is still
+    being read, `hints` are the last finished ones of the same task, and
+    hints_subtask_upload says when their file was uploaded (None without hints):
+    a hint stays until a newer check of the same task replaces it. 'not_covered'
+    hides everything (the rubric has no feedback for that task)."""
+    columns = ("SELECT id, status, student_task_id, task_pos, subtask_id, hints_json, attempts, "
+               "created_at, seen_at FROM artifact_feedback_job WHERE ")
     with db_session() as conn:
         row = conn.execute(
-            "SELECT id, status, student_task_id, task_pos, subtask_id, hints_json, attempts, "
-            f"created_at, seen_at FROM artifact_feedback_job WHERE {where} "
-            "AND status != 'superseded' ORDER BY id DESC LIMIT 1", (value,)).fetchone()
+            columns + f"{where} AND status != 'superseded' ORDER BY id DESC LIMIT 1",
+            values).fetchone()
+        shown = row
+        if row and row['status'] in ('pending', 'sent'):
+            shown = conn.execute(
+                columns + "student_task_id = ? AND subtask_id = ? AND status = 'done' "
+                "ORDER BY id DESC LIMIT 1",
+                (row['student_task_id'], row['subtask_id'])).fetchone()
     if not row or row['status'] == 'not_covered':
         return None
     return {
@@ -10833,7 +10846,8 @@ def _latest_feedback(where, value):
         # pending after a failed attempt = the m920x is not reachable right now
         'offline': row['status'] == 'pending' and row['attempts'] > 0,
         'seen': row['seen_at'] is not None,
-        'hints': json.loads(row['hints_json']) if row['hints_json'] else [],
+        'hints': json.loads(shown['hints_json']) if shown and shown['hints_json'] else [],
+        'hints_subtask_upload': shown['created_at'] if shown and shown['hints_json'] not in (None, '[]') else None,
     }
 
 

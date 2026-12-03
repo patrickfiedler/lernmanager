@@ -384,21 +384,19 @@
 
             <!-- Capstone Gate Checkpoint — shown when on the last subtask or already passed -->
             {% if capstone_gate and (capstone_gate_passed or (active_subtask and active_subtask.id == capstone_gate.id)) %}
-            {% with g_card_id='gate-card', g_prefix='gate', g_extra_class='', g_passed=capstone_gate_passed,
+            {% with g_card_id='gate-card', g_prefix='gate', g_extra_class='',
                     g_formats=capstone_gate.artifact_gate.get('format', []), g_position=capstone_gate_position,
-                    g_intro='Lade deine Datei hoch – sie muss geprüft sein, bevor du das Thema abschließen kannst.',
-                    g_llm_feedback=capstone_gate_llm_feedback,
+                    g_card=gate_cards.get(capstone_gate.id),
                     g_subtask_id=capstone_gate.id %}
             {% include 'student/_gate_card.html' %}
             {% endwith %}
             {% endif %}
             <!-- Inline gate card (non-capstone subtask gate) -->
-            {% if inline_gate and not task.fertig %}
-            {% with g_card_id='inline-gate-card', g_prefix='inline-gate', g_extra_class='gate-inline', g_passed=inline_gate_passed,
+            {% if inline_gate %}
+            {% with g_card_id='inline-gate-card', g_prefix='inline-gate', g_extra_class='gate-inline',
                     g_formats=inline_gate.get('format', []), g_position=inline_gate_position,
-                    g_intro='Lade deine aktuelle Datei hoch, um deinen Fortschritt zu überprüfen.',
-                    g_llm_feedback=inline_gate_llm_feedback,
-                    g_subtask_id=active_subtask.id %}
+                    g_card=gate_cards.get(current_subtask.id),
+                    g_subtask_id=current_subtask.id %}
             {% include 'student/_gate_card.html' %}
             {% endwith %}
             {% endif %}
@@ -576,7 +574,7 @@
 
 </div>
 
-{% if task %}{% with pill_column='.content-card' %}{% include 'student/_feedback_pill.html' %}{% endwith %}{% endif %}
+{% if task and ai_on %}{% with pill_column='.content-card' %}{% include 'student/_feedback_pill.html' %}{% endwith %}{% endif %}
 
 <!-- Split Pane Sidebar -->
 <div id="split-pane-sidebar" style="display:none">
@@ -613,7 +611,7 @@ const subtaskCount = {{ subtasks|length }};
 // Fork stops by position: a fork at N sits right after Aufgabe N (0 = before the first).
 const forkAtPosition = { {% for pos, fg in fork_dot_positions.items() %}{{ pos }}: {{ fg.fork_group|tojson }}, {% endfor %} };
 const gatePosition = {{ capstone_gate_position or 'null' }};
-const gatePassed = {{ 'true' if capstone_gate_passed else 'false' }};
+let gatePassed = {{ 'true' if capstone_gate_passed else 'false' }};
 
 function toggleSubtask(position, checked) {
     const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
@@ -782,55 +780,6 @@ function escapeHtml(str) {
     return str.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
 }
 
-
-// One list, two sources: deterministic gate hits first, LLM criteria after.
-// These used to be an either/or -- and llm_feedback always won, because the
-// deterministic filename check runs on every passed gate and makes it non-empty.
-// A student who got everything right saw an empty "Gut so" column.
-// The client's keyword check is only a fallback: when the server ran the exact
-// expected_filename check, drop it, or the card shows two filename lines that can
-// contradict each other (keyword present, exact name wrong).
-// A failing re-check retracts the pass server-side (app.py), but the card header and
-// the completion zone are both server-rendered from the state at page load. Without this
-// the student keeps the green passed-header above a fresh list of errors, and a live
-// completion checkbox one click from the quiz. Persisting the retraction only fixes the
-// NEXT page load; this fixes the page in front of them.
-// (Deliberately no UI strings in this comment -- several tests assert on those by
-// substring, and a comment quoting them makes the page match when it should not.)
-// The card is found from the button rather than by id, so one pair of helpers serves
-// both the inline and the capstone gate.
-function markGateFailed(card) {
-    if (!card) return;
-    card.classList.remove('gate-passed');
-    card.classList.add('gate-ready');
-    const header = card.querySelector('.gate-header');
-    if (header) header.textContent = '📎 Datei prüfen';
-    const success = card.querySelector('.gate-success-msg');
-    if (success) success.remove();
-    // .gate-desc is deliberately left alone: the two gates word it differently, and
-    // "Neue Version einreichen:" stays true after a failure anyway.
-}
-
-// The same staleness in the other direction: a card that loaded unpassed kept its amber
-// header after a passing check, so the student read "Datei prüfen" above their own
-// success. The result panel already carries the message, so no success line is re-added.
-function markGatePassed(card) {
-    if (!card) return;
-    card.classList.remove('gate-ready');
-    card.classList.add('gate-passed');
-    const header = card.querySelector('.gate-header');
-    if (header) header.textContent = '📎 Abgabe geprüft ✓';
-    const desc = card.querySelector('.gate-desc');
-    if (desc) desc.textContent = 'Neue Version einreichen:';
-}
-
-// Open points of one upload, as plain sentences for the card's feedback box:
-// blocking gate points first (quick fixes), then the soft warnings, of which the
-// server puts the file name first. What is fine is not listed (Patrick 2026-11-29:
-// one box, only what needs doing).
-function gateOpenItems(data) {
-    return (data.details || []).concat(data.warnings || []);
-}
 
 // Smooth scroll to element on page load if hash is present
 window.addEventListener('DOMContentLoaded', function() {
@@ -1003,16 +952,6 @@ function wireGateCard(prefix) {
         const name = fileInput.files[0] ? fileInput.files[0].name : '';
         filenameSpan.textContent = name;
         submitBtn.disabled = !name;
-        // A passing check hides this button and offers "Weiter →" instead. But a pass
-        // is structural, and the AI feedback shown beside it can still say the work
-        // needs another round -- so students pick a corrected file right here instead
-        // of clicking Weiter. Without this the button stays display:none and the only
-        // way back to it is reloading the page.
-        //
-        // The label no longer needs restoring here: withBusy captures the button's
-        // markup before it spins and puts it back afterwards, so the button is never
-        // left holding a stale "Datei wird geprüft …".
-        submitBtn.style.display = '';
     });
 
     submitBtn.addEventListener('click', function() {
@@ -1023,7 +962,7 @@ function wireGateCard(prefix) {
         formData.append('file', fileInput.files[0]);
         formData.append('csrf_token', document.querySelector('meta[name="csrf-token"]').content);
 
-        // 90s window: the gate may run a full LLM checklist server-side (60s budget).
+        // 90s window: a big file on a slow school line.
         // Without a timeout a hung upload fires neither .then nor .catch, leaving the
         // button disabled with no way to retry.
         LLMButton.withBusy(submitBtn, LLMButton.WAITING_LABELS.upload, function() {
@@ -1035,33 +974,34 @@ function wireGateCard(prefix) {
                 resultDiv.style.display = 'block';
                 return;
             }
-            // One box per card: the open points of THIS upload replace those of the
-            // previous one, and the service's hints for it are still to come.
+            // The card updates in place: the response carries its new state.
             const card = submitBtn.closest('.gate-card');
             const box = card.querySelector('.ai-feedback-box');
-            box._gateItems = gateOpenItems(data);
-            box._gateFailed = !data.passed;
-            box._fb = (data.passed && data.ai_feedback === 'pending') ? { status: 'pending', hints: [] } : null;
-            fillFeedbackBox(box);
-            if (data.passed) {
-                markGatePassed(card);
-                let html = '';
-                if (data.ai_feedback_skipped) {
-                    // only ever set in staff preview (app.py)
-                    html += `<p class="ai-feedback-note" style="color:#6b7280;">👁 Nur in der Vorschau: Rückmeldung nicht gesendet: ${escapeHtml(data.ai_feedback_skipped)}</p>`;
-                }
-                html += `<button class="btn btn-primary mt-1" onclick="location.reload()">Weiter →</button>`;
-                resultDiv.innerHTML = html;
-                resultDiv.style.display = 'block';
-                submitBtn.style.display = 'none';
-                if (data.ai_feedback === 'pending' && window.FeedbackPill) FeedbackPill.start(box.querySelector('.ai-feedback-wait'));
-            } else {
-                // No "trotzdem weitermachen" escape on the inline gate any more: the
-                // ordinary completion checkbox below the card is the one way to move on.
-                markGateFailed(card);
-                resultDiv.innerHTML = '';
-                resultDiv.style.display = 'none';
+            card._state = data.card || card._state;
+            if (data.ai_feedback === 'pending') {
+                // hints of the previous file stay, dated, until the new ones arrive
+                const old = box._fb && box._fb.hints || [];
+                box._fb = { status: 'pending', hints: old, older: old.length ? 'Noch zu deiner älteren Datei:' : null };
             }
+            if (prefix === 'gate') {
+                gatePassed = data.passed;
+                const dot = document.querySelector('.dot-gate');
+                if (dot) dot.classList.toggle('completed', data.passed);
+            }
+            if (data.file_url) setCardFile(card, data.file_url, fileInput.files[0].name);
+            fileInput.value = '';
+            filenameSpan.textContent = '';
+            submitBtn.disabled = true;
+            card._expanded = false;
+            renderGateCard(card);
+            if (data.ai_feedback_skipped) {
+                // only ever set in staff preview (app.py)
+                resultDiv.innerHTML = `<p class="ai-feedback-note" style="color:#6b7280;">👁 Nur in der Vorschau: Rückmeldung nicht gesendet: ${escapeHtml(data.ai_feedback_skipped)}</p>`;
+                resultDiv.style.display = 'block';
+                card._expanded = true;
+                renderGateCard(card);
+            }
+            if (data.ai_feedback === 'pending' && window.FeedbackPill) FeedbackPill.start(box.querySelector('.ai-feedback-wait'));
         });
     });
 }
@@ -1324,73 +1264,101 @@ wireGateCard('inline-gate');
     });
 })();
 
-// --- Feedback box of an upload card ---
-// One list per card: open points of the gate and the file name check
-// (box._gateItems), then the grading service's hints (box._fb). Students need not
-// know which part of the app found what; what is fine is not listed
-// (Patrick 2026-11-29). Wording neutral, no "KI" (for now).
-// Hints are AI text: always set with textContent, never innerHTML.
-// The corner pill (static/js/feedback_pill.js) asks the server and sends
-// 'feedback-update'; the box of the matching task takes it.
-function fillFeedbackBox(box) {
-    const items = box._gateItems || [];
+// --- Upload card ---
+// Fixed order, empty parts left out (spec 2026-12-03 § 4, MBI mockup):
+// header, open points, AI hints, "all there", what is already there, footer, upload.
+// card._state = {file, open, met} computed by the server from the stored file;
+// box._fb = the grading service's job for this task (only with the class switch on).
+// Colour and count follow the automatic points only, so green is always reachable.
+// All texts are set with textContent: hints are AI text, matches quote student files.
+function renderGateCard(card) {
+    const state = card._state || { file: false, open: [], met: [] };
+    const box = card.querySelector('.ai-feedback-box');
     const fb = box._fb;
     const status = fb && fb.status;
     const waiting = status === 'pending' || status === 'sent';
-    const all = items.concat(status === 'done' ? fb.hints.map(h => h.text) : []);
-    box.replaceChildren();
-    if (!all.length && !status) { box.style.display = 'none'; return; }
+    const hints = fb ? (fb.hints || []).map(h => h.text) : [];
+    const open = state.open;
+    const green = state.file && !open.length;
 
-    const para = (text, cls) => {
-        const p = document.createElement('p'); p.textContent = text;
-        if (cls) p.className = cls;
-        box.appendChild(p);
+    card.classList.toggle('gate-passed', green);
+    card.classList.toggle('gate-ready', !green);
+    let title = '📎 Datei prüfen';
+    if (state.file) {
+        title = open.length ? `📎 Datei geprüft: noch ${open.length} ${open.length === 1 ? 'Punkt' : 'Punkte'} offen`
+                            : '📎 Datei geprüft ✓';
+        if (hints.length && !waiting) title += ` · ${hints.length} ${hints.length === 1 ? 'Hinweis' : 'Hinweise'}`;
+    }
+    card.querySelector('.gate-header').textContent = title;
+
+    box.replaceChildren();
+    const add = (tag, text, cls) => {
+        const el = document.createElement(tag); el.textContent = text;
+        if (cls) el.className = cls;
+        box.appendChild(el);
+        return el;
     };
-    const head = document.createElement('div');
-    head.className = 'ai-feedback-head';
-    head.textContent = box._gateFailed ? '💬 Noch nicht vollständig' : '💬 Rückmeldung';
-    box.appendChild(head);
-    if (all.length) {
-        const ul = document.createElement('ul');
-        all.forEach(text => { const li = document.createElement('li'); li.textContent = text; ul.appendChild(li); });
-        box.appendChild(ul);
-    } else if (status === 'done') {
-        // hints [] without an error = every criterion of this task is met (contract)
-        para('✅ Alles da, was diese Aufgabe verlangt.');
-    } else if (status === 'failed') {
-        para('Zu dieser Abgabe gibt es diesmal keine Rückmeldung. Deine Abgabe zählt trotzdem.');
+    const list = (items, cls) => {
+        const ul = add('ul', '', cls);
+        items.forEach(text => { const li = document.createElement('li'); li.textContent = text; ul.appendChild(li); });
+    };
+    if (open.length) { add('div', '💬 Noch offen', 'ai-feedback-head'); list(open); }
+    if (hints.length) {
+        add('div', '💡 Hinweise von der KI', 'ai-feedback-head');
+        add('p', 'Die KI kann sich irren. Vergleiche mit deiner Datei und entscheide selbst.').style.fontStyle = 'italic';
+        if (fb.older) add('p', fb.older);
+        list(hints);
     }
     if (waiting) {
-        const more = all.length ? 'Weitere Hinweise' : 'Die Hinweise';
-        para(fb.offline ? `⏳ ${more} kommen später. Mach einfach weiter.`
-                        : `⏳ ${more} kommen gleich. Mach weiter, sie erscheinen hier.`, 'ai-feedback-wait');
+        add('p', hints.length ? '⏳ Die KI liest gerade deine neue Datei. Hinweise erscheinen bald hier.'
+            : fb.offline ? '⏳ Hinweise von der KI erscheinen später hier. Mach weiter.'
+            : '⏳ Hinweise von der KI erscheinen bald hier. Mach weiter.', 'ai-feedback-wait');
+    } else if (status === 'failed') {
+        add('p', 'Zu dieser Abgabe gibt es diesmal keine Rückmeldung. Deine Abgabe zählt trotzdem.');
     }
-    if (all.length) para('Das sind Hinweise, keine Note. Du kannst deine Datei verbessern und neu hochladen.', 'ai-feedback-foot');
-    box.style.display = '';
+    if (green && !hints.length && !waiting && status !== 'failed') add('div', '✅ Alles da, was diese Aufgabe verlangt.', 'ai-feedback-head');
+    if (state.met.length) { add('div', 'Das ist schon da', 'ai-feedback-head'); list(state.met, 'gate-met'); }
+    if (open.length || hints.length) add('p', 'Das sind Hinweise, keine Note. Du kannst deine Datei verbessern und neu hochladen.', 'ai-feedback-foot');
+    box.style.display = box.childElementCount ? '' : 'none';
+
+    // Green: the upload folds away behind „Neue Version hochladen".
+    const btn = card.querySelector('.gate-more-btn');
+    btn.hidden = !green;
+    btn.setAttribute('aria-expanded', String(!!card._expanded));
+    card.querySelector('.gate-more').hidden = green && !card._expanded;
+    card.querySelector('.gate-desc').hidden = state.file;
+}
+
+function setCardFile(card, url, name) {
+    const link = card.querySelector('.gate-summary-file');
+    link.href = url;
+    link.textContent = '📄 ' + name;
+    link.hidden = false;
 }
 
 document.addEventListener('feedback-update', e => {
     const fb = e.detail;
     if (!fb || !fb.subtask_id) return;
-    document.querySelectorAll(`.ai-feedback-box[data-subtask-id="${fb.subtask_id}"]`)
-        .forEach(box => { box._fb = fb; fillFeedbackBox(box); });
+    document.querySelectorAll(`.ai-feedback-box[data-subtask-id="${fb.subtask_id}"]`).forEach(box => {
+        // a job still being read carries no new hints: keep what is on the card
+        const keep = (fb.status === 'pending' || fb.status === 'sent') && box._fb;
+        box._fb = keep ? { ...fb, hints: box._fb.hints, older: box._fb.older } : fb;
+        renderGateCard(box.closest('.gate-card'));
+    });
 });
 
 (function () {
     const data = document.getElementById('ai-feedback-data');
     const fb = data ? JSON.parse(data.textContent) : null;
-    document.querySelectorAll('.ai-feedback-box').forEach(box => {
-        box._gateItems = JSON.parse(box.dataset.gateItems || '[]');
+    if (fb && fb.older) fb.older = `Noch zu deiner älteren Datei vom ${fb.older}:`;
+    document.querySelectorAll('.gate-card').forEach(card => {
+        const box = card.querySelector('.ai-feedback-box');
+        card._state = JSON.parse(box.dataset.card);
         box._fb = (fb && String(fb.subtask_id) === box.dataset.subtaskId) ? fb : null;
-        fillFeedbackBox(box);
-    });
-
-    // Passed upload card: everything below the header row folds out on „Neue Version".
-    document.querySelectorAll('.gate-more-btn').forEach(btn => {
-        btn.addEventListener('click', () => {
-            const more = document.getElementById(btn.getAttribute('aria-controls'));
-            more.hidden = !more.hidden;
-            btn.setAttribute('aria-expanded', String(!more.hidden));
+        renderGateCard(card);
+        card.querySelector('.gate-more-btn').addEventListener('click', () => {
+            card._expanded = !card._expanded;
+            renderGateCard(card);
         });
     });
 })();

@@ -1,0 +1,60 @@
+"""gate_card.view: which cards are checked, and what the newest one says about
+earlier tasks."""
+import json
+import gate_card
+from tests.test_artifact_extraction import make_docx
+
+
+def _sub(i, text=None, passed=None):
+    gate = json.dumps({"format": [".docx"], "required_text": text}) if text else None
+    return {"id": i, "artifact_gate_json": gate, "artifact_gate_passed": passed}
+
+
+def _view(subtasks, index, last):
+    stored = ("a.docx", make_docx("<w:p><w:r><w:t>Zwei</w:t></w:r></w:p>"), last)
+    return gate_card.view(subtasks, index, stored, lambda g: g, lambda n: None, str)
+
+
+def test_cards_up_to_the_highest_upload_are_checked():
+    subs = [_sub(1, ["Eins"]), _sub(2, ["Zwei"], passed=1), _sub(3, ["Drei"])]
+    assert _view(subs, 0, last=1)["file"], "highest upload counts, not the last used card"
+    assert not _view(subs, 2, last=1)["file"]
+
+
+def test_newest_card_names_what_broke_earlier_once():
+    subs = [_sub(1, ["Eins"], 1), _sub(2, ["Eins"], 1), _sub(3, ["Eins"], 1), _sub(4, ["Zwei"])]
+    card = _view(subs, 3, last=4)
+    assert len(card["open"]) == 1 and card["open"][0].startswith("Aus Aufgabe 1: ")
+    assert _view(subs, 1, last=4)["open"] != card["open"]
+
+
+def test_a_point_the_card_already_lists_is_not_repeated():
+    subs = [_sub(1, ["Eins"], 0), _sub(2, ["Eins"])]
+    card = _view(subs, 1, last=2)
+    assert len(card["open"]) == 1 and not card["open"][0].startswith("Aus")
+
+
+def test_upload_at_a_later_task_names_the_earlier_one_in_the_response(app, client, tmp_path):
+    """Through the route, which passes the real task labels."""
+    import io
+    import config
+    import models
+    app.config["WTF_CSRF_ENABLED"] = False
+    config.UPLOAD_FOLDER = str(tmp_path / "uploads")
+    student_id = models.create_student("A", "B", "gcroute", "pw123")
+    klasse_id = models.create_klasse("K")
+    models.add_student_to_klasse(student_id, klasse_id)
+    task_id = models.create_task("Testthema", "", "", "MBI", "5", "pflicht")
+    for i, word in enumerate(("Eins", "Zwei"), 1):
+        models.create_subtask(task_id, "A", reihenfolge=i, artifact_gate_json=json.dumps(
+            {"format": [".docx"], "required_text": [word]}))
+    models.assign_task_to_student(student_id, klasse_id, task_id)
+    with client.session_transaction() as sess:
+        sess["student_id"] = student_id
+    card = client.post(
+        "/schueler/thema/testthema/aufgabe-2/abgabe-pruefen",
+        data={"file": (io.BytesIO(make_docx("<w:p><w:r><w:t>Zwei</w:t></w:r></w:p>")), "a.docx")},
+        content_type="multipart/form-data").get_json()["card"]
+    assert card["open"] and card["open"][-1].startswith("Aus Aufgabe 1: ")
+    page = client.get("/schueler/thema/testthema?aufgabe=2").get_data(as_text=True)
+    assert "Aus Aufgabe 1" in page.replace("&#34;", '"') or "Aus Aufgabe 1" in page
