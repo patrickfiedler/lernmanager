@@ -10,10 +10,9 @@ from tests.test_content_sniffing import DOCX
 
 # A checkable format: check_gate fails closed on anything it cannot inspect
 # (see tests/test_gate_fails_closed.py), so a .txt gate no longer passes.
-GATE_CONFIG = {"format": [".docx"]}
+GATE_CONFIG = {"format": [".docx"], "filename": "Abgabe-Alex"}
 GRADED_CONFIG = {
     "format": [".docx"],
-    "expected_filename": "Abgabe-Alex",
     "criteria": ["Enthaelt eine Einleitung"],
 }
 
@@ -57,8 +56,4 @@ def test_gate_check_runs_filename_check_and_never_the_llm(app, client, tmp_path,
     assert resp.status_code == 200
     body = resp.get_json()
     assert body["passed"] is True
-    stored = models.get_artifact_feedback(student_id, subtask_id)["feedback"]
-    assert len(stored) == 1, "filename check should still run when LLM feedback is disabled"
-    item = stored[0]
-    assert item["source"] == "deterministic"
-    assert item["passed"] is True
+    assert body["matches"][0] == "Dateiname passt"

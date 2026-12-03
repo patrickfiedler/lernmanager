@@ -10659,12 +10659,13 @@ def klasse_has_ki_rueckmeldung(klasse_id):
 
 def create_feedback_job(student_id, student_task_id, subtask_id, task_pos, rubric,
                         login, lernpfad, filename, archive):
-    """New feedback job for an upload. An older job of the same topic that was never
+    """New feedback job for an upload. An older job of the same task that was never
     sent is superseded: its file is no longer the student's current one."""
     with db_session() as conn:
         conn.execute(
             "UPDATE artifact_feedback_job SET status = 'superseded', archive = NULL "
-            "WHERE student_task_id = ? AND status = 'pending'", (student_task_id,))
+            "WHERE student_task_id = ? AND subtask_id = ? AND status = 'pending'",
+            (student_task_id, subtask_id))
         cur = conn.execute(
             "INSERT INTO artifact_feedback_job (student_id, student_task_id, subtask_id, task_pos, "
             "rubric, login, lernpfad, filename, archive, created_at) "

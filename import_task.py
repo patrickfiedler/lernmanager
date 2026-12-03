@@ -143,6 +143,10 @@ def _validate_artifact_gate(gate, label):
             return gate, (f"{label}: artifact_gate.{field} gibt es nicht mehr — "
                           f"wird nicht geprüft. Ersatz: {replacement}")
 
+    if gate.get('filename') is not None and not (
+            isinstance(gate['filename'], str) and gate['filename'].strip()):
+        return gate, f"{label}: artifact_gate.filename muss ein Text sein — wird nicht geprüft"
+
     for field in ('required_text', 'forbidden_text'):
         value = gate.get(field)
         if value is None:
@@ -542,8 +546,9 @@ def validate_task_structure(data, warnings=None):
                     else:
                         if 'keyword' not in ga or not ga['keyword']:
                             errors.append(f"Subtask {i+1} graded_artifact missing 'keyword'")
-                        if 'format' not in ga or not ga['format']:
-                            errors.append(f"Subtask {i+1} graded_artifact missing 'format'")
+                        if ga.get('expected_filename') and warnings is not None:
+                            warnings.append(f"Subtask {i+1}: graded_artifact.expected_filename gibt es "
+                                            "nicht mehr — wird nicht geprüft. Ersatz: artifact_gate.filename")
                 if 'quiz' in sub and sub['quiz']:
                     errors.extend(_validate_quiz(sub['quiz'], f"Subtask {i+1} quiz"))
                 # artifact_gate is optional — invalid config is a soft warning, not a hard error

@@ -6,6 +6,7 @@ and what already looks good.
 """
 
 import io
+import os
 import re
 import zipfile
 import json
@@ -18,20 +19,19 @@ from difflib import SequenceMatcher
 CHECKABLE_FORMATS = ('.pptx', '.odp', '.docx', '.odt', '.xlsx', '.sb3')
 
 
-def check_gate(file_bytes: bytes, filename: str, gate_config: dict, load_template=None,
-               expected_filename: str = None, student_vorname: str = '',
-               student_name: str = '') -> dict:
+def check_gate(file_bytes: bytes, filename: str, gate_config: dict, load_template=None) -> dict:
     """All checks of one upload: the file's content, then its name.
 
-    The name check only advises: a miss becomes the first warning, never a failure.
-    With expected_filename the result carries the item as 'filename_check'.
+    The name check (gate_config['filename']) only advises: a miss becomes the first
+    warning, never a failure.
     """
     result = _check_content(file_bytes, filename, gate_config, load_template)
-    if expected_filename:
-        item = check_filename(filename, expected_filename, student_vorname, student_name)
-        result['filename_check'] = item
-        if not item['passed']:
-            result['warnings'] = [item['hint']] + result.get('warnings', [])
+    if gate_config.get('filename'):
+        hint = check_filename(filename, gate_config['filename'])
+        if hint:
+            result['warnings'] = [hint] + result.get('warnings', [])
+        else:
+            result['matches'] = ['Dateiname passt'] + result.get('matches', [])
     return result
 
 
@@ -72,61 +72,30 @@ def _fuzzy_match(a: str, b: str) -> float:
     return SequenceMatcher(None, a.lower().strip(), b.lower().strip()).ratio()
 
 
-def check_filename(filename: str, expected_filename: str, student_vorname: str = '', student_name: str = '') -> dict:
-    """Deterministic filename check — never sent to the LLM (see conventions.md).
+def check_filename(filename: str, expected: str):
+    """What to do about the file name, as one sentence, or None if it fits.
 
-    Looks for expected_filename *inside* the uploaded filename's stem, with
-    [Vorname]/[Name] placeholders substituted for the student's real name.
-    Shaped like an LLM checklist item so it can be spliced into the same
-    feedback list; the caller marks it non-LLM (e.g. source='deterministic').
-
-    Containment, not equality: exact equality rejected "1-startklar_v2.docx" and
-    "1-startklar (1).docx" -- the first is deliberate version-keeping (a file-handling
-    habit the units teach elsewhere), the second is what a browser produces when you
-    download the same file twice. Punishing either is bad advice, and this check only
-    ever advises. It also stopped mattering for identification: uploads are stored as
-    {student_id}_{task_id} (app._save_artifact_file), so nothing is lost to a name.
+    Looks for `expected` *inside* the uploaded filename's stem: exact equality
+    rejected "1-startklar_v2.docx" (deliberate version-keeping, a habit the units
+    teach) and "1-startklar (1).docx" (what a browser makes of a second download).
+    Nothing is lost to a name: uploads are stored as {student_id}_{task_id}.
     """
-    stem = filename.rsplit('.', 1)[0] if '.' in filename else filename
-    ext = filename[len(stem):]
-    expected = expected_filename.replace('[Vorname]', student_vorname).replace('[Name]', student_name)
-    # conventions.md has expected_filename authored as a stem, but one that carries
-    # the extension anyway used to fail against a stem it otherwise matched exactly.
-    expected_cmp = expected.strip()
-    if ext and expected_cmp.lower().endswith(ext.lower()):
-        expected_cmp = expected_cmp[:-len(ext)]
-    contained = expected_cmp.lower() in stem.strip().lower()
+    stem, ext = os.path.splitext(filename)
+    # authored as a stem (conventions.md), but tolerate one carrying the extension
+    expected = expected.strip()
+    if ext and expected.lower().endswith(ext.lower()):
+        expected = expected[:-len(ext)]
+    contained = expected.lower() in stem.strip().lower()
     # MBI templates are called "vorlage-<target name>", so containment alone lets an
     # untouched template name pass. A target that itself says "vorlage-" is exempt.
-    leftover = 'vorlage-' in stem.lower() and 'vorlage-' not in expected_cmp.lower()
-    passed = contained and not leftover
-    # Show the name the student should end up with, extension included -- they
-    # compare against a whole filename, not a stem, so spelling out "ohne
-    # Dateiendung" only made the message harder to act on. expected_filename is
-    # authored as a stem (conventions.md), but tolerate one that already has it.
-    if ext and not expected.lower().endswith(ext.lower()):
-        expected_display = expected + ext
-    else:
-        expected_display = expected
-    # criterion carries the requirement, note says what the student's file
-    # actually looks like -- same split as every LLM criterion. Repeating the
-    # target name in both just said the same thing twice.
-    note = (
-        "Der Dateiname ist korrekt."
-        if passed
-        else f'Deine Datei heißt „{filename}“.'
-    )
-    # "enthält", not "ist": the check accepts a name that carries the expected one
-    # plus a version suffix, and the criterion has to describe what is actually tested.
-    item = {'criterion': f'Dateiname enthält „{expected_display}“', 'passed': passed,
-            'note': note, 'source': 'deterministic'}
-    if contained and leftover:
-        item['hint'] = f'Lösche „vorlage-“ aus dem Dateinamen. {note}'
-    elif not passed:
-        # What to do, in one sentence: the upload card shows open points as one list
-        # of hints, without the criterion/note split (Patrick 2026-11-29).
-        item['hint'] = f'Benenne deine Datei so, dass „{expected_display}“ darin steht. {note}'
-    return item
+    leftover = 'vorlage-' in stem.lower() and 'vorlage-' not in expected.lower()
+    if contained and not leftover:
+        return None
+    actual = f'Deine Datei heißt „{filename}“.'
+    if contained:
+        return f'Lösche „vorlage-“ aus dem Dateinamen. {actual}'
+    # Show the whole name the student should end up with, extension included.
+    return f'Benenne deine Datei so, dass „{expected}{ext}“ darin steht. {actual}'
 
 
 def _result(issues: list, matches: list = None, warnings: list = None) -> dict:

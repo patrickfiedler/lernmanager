@@ -20,10 +20,10 @@ GATE_CONFIG = {
     "format": [".docx"],
     "required_text": ["Fachraumregeln"],
     "forbidden_text": ["______"],
+    "filename": "Abgabe-Alex",
 }
 GRADED_CONFIG = {
     "format": [".docx"],
-    "expected_filename": "Abgabe-Alex",
     "criteria": ["Enthaelt eine Einleitung"],
 }
 BODY = ('<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
@@ -65,15 +65,14 @@ def _post_upload(client, student_id, body, name):
     )
 
 
-def test_passed_gate_returns_content_hits_and_stores_the_name_check(app, client, tmp_path):
-    student_id, _, _, subtask_id = _student_with_gate_and_criteria(app, tmp_path)
+def test_passed_gate_returns_content_hits_and_the_name_hit(app, client, tmp_path):
+    student_id, *_ = _student_with_gate_and_criteria(app, tmp_path)
     body = _post_passing_upload(client, student_id).get_json()
 
     assert body["passed"] is True
-    assert len(body["matches"]) == 2, body["matches"]
+    assert body["matches"][0] == "Dateiname passt"
+    assert len(body["matches"]) == 3, body["matches"]
     assert any("Fachraumregeln" in m for m in body["matches"])
-    stored = models.get_artifact_feedback(student_id, subtask_id)["feedback"]
-    assert [i["passed"] for i in stored] == [True]
 
 
 @pytest.mark.parametrize("body, passed", [(BODY, True), ("<w:p/>", False)])

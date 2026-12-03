@@ -6524,18 +6524,11 @@ def student_artifact_gate_check(slug, position):
     format_error = _artifact_format_error(filename, file_bytes)
     if format_error:
         return jsonify({'error': format_error}), 400
-    graded_raw = subtask.get('graded_artifact_json')
-    graded = (json.loads(graded_raw) if isinstance(graded_raw, str) else graded_raw) or {}
-    student = models.get_student(student_id) or {}
-    vorname = student.get('vorname', '')
     try:
         result = artifact_checker.check_gate(
             file_bytes, filename,
             _with_template_placeholders(gate_config, task['task_id']),
-            _template_loader(task['task_id']),
-            expected_filename=graded.get('expected_filename'),
-            student_vorname=vorname,
-            student_name=f"{vorname} {student.get('nachname', '')}".strip())
+            _template_loader(task['task_id']))
     except Exception as e:
         return jsonify({'error': f'Datei konnte nicht gelesen werden: {e}'}), 400
 
@@ -6551,32 +6544,14 @@ def student_artifact_gate_check(slug, position):
     models.save_artifact_gate_result(task['id'], subtask['id'], result['passed'])
     models.log_artifact_gate_attempt(student_id, subtask['id'], result['passed'], result.get('details', []))
 
-    # Inline gate (non-capstone): auto-complete the subtask on pass
-    is_capstone = (position == len(subtasks))
-    if result['passed'] and not is_capstone:
-        toggle_result = models.toggle_student_subtask(task['id'], subtask['id'], True)
-        models.log_analytics_event(
-            event_type='subtask_complete',
-            user_id=student_id,
-            user_type='student',
-            metadata={'student_task_id': task['id'], 'subtask_id': subtask['id']}
-        )
-        if not toggle_result.get('quiz_pending') and models.check_task_completion(task['id']):
-            models.mark_task_complete(task['id'])
-            models.log_analytics_event(
-                event_type='task_complete',
-                user_id=student_id,
-                user_type='student',
-                metadata={'student_task_id': task['id']}
-            )
+    # No tick here: the student reads the result, acts on it and confirms the
+    # Aufgabe themselves (MBI request 2026-12-03, spec § 6).
 
-    # The name check is stored for passed uploads, so its hint survives a reload.
     # No direct LLM call: AI feedback on artifacts goes only through the grading
     # service (m920x).
-    filename_check = result.pop('filename_check', None)
-    if result['passed'] and graded:
-        if filename_check:
-            models.save_artifact_feedback(student_id, subtask['id'], [filename_check])
+    graded_raw = subtask.get('graded_artifact_json')
+    graded = (json.loads(graded_raw) if isinstance(graded_raw, str) else graded_raw) or {}
+    if graded:
         skipped = _queue_ai_feedback(student_id, task, klasse, subtask, graded, filename, file_bytes)
         if skipped is None:
             result['ai_feedback'] = 'pending'
