@@ -78,3 +78,28 @@ def test_the_same_count_with_another_target_is_one_point():
          ("Zu wenig Diagramme (0, erwartet: 1)", "5"),
          ("Zu wenig Diagramme (0, erwartet: 2)", "6")])
     assert lines == ["Aus Aufgabe 5: Zu wenig Diagramme (0, erwartet: 1)"]
+
+
+def test_the_passed_final_card_stays_on_its_own_aufgabe(app, client):
+    """It used to follow the student to every page once passed: two cards on one task."""
+    import models
+    student_id = models.create_student("A", "B", "gconce", "pw123")
+    klasse_id = models.create_klasse("K")
+    models.add_student_to_klasse(student_id, klasse_id)
+    task_id = models.create_task("Testthema", "", "", "MBI", "5", "pflicht")
+    gate = json.dumps({"format": [".docx"], "required_text": ["Zwei"]})
+    ids = [models.create_subtask(task_id, "A", reihenfolge=i, artifact_gate_json=gate)
+           for i in (1, 2)]
+    models.assign_task_to_student(student_id, klasse_id, task_id)
+    with models.db_session() as conn:
+        conn.execute("UPDATE student_subtask SET artifact_gate_passed = 1 WHERE subtask_id = ?",
+                     (ids[1],))
+        conn.execute("INSERT OR IGNORE INTO student_subtask (student_task_id, subtask_id, artifact_gate_passed) "
+                     "SELECT id, ?, 1 FROM student_task WHERE student_id = ?", (ids[1], student_id))
+    with client.session_transaction() as sess:
+        sess["student_id"] = student_id
+    first = client.get("/schueler/thema/testthema?aufgabe=1").get_data(as_text=True)
+    last = client.get("/schueler/thema/testthema?aufgabe=2").get_data(as_text=True)
+    assert 'id="inline-gate-card"' in first and 'id="gate-card"' not in first
+    assert 'id="gate-card"' in last and 'id="inline-gate-card"' not in last
+    assert "dot-gate completed" in first, "the fixture must really count as passed"

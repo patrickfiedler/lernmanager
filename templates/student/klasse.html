@@ -388,8 +388,8 @@
 
             <script type="application/json" id="ai-feedback-data">{{ ai_feedback|tojson }}</script>
 
-            <!-- Capstone Gate Checkpoint — shown when on the last subtask or already passed -->
-            {% if capstone_gate and (capstone_gate_passed or (active_subtask and active_subtask.id == capstone_gate.id)) %}
+            {# Capstone gate: only on its own Aufgabe, like every other upload card. #}
+            {% if capstone_gate and active_subtask and active_subtask.id == capstone_gate.id %}
             {% with g_card_id='gate-card', g_prefix='gate', g_extra_class='',
                     g_formats=capstone_gate.artifact_gate.get('format', []), g_position=capstone_gate_position,
                     g_card=gate_cards.get(capstone_gate.id),
