@@ -73,7 +73,7 @@ def _from_earlier_tasks(own, earlier):
     and "(0, erwartet: 8)" are the same point; the card's own number counts.
     """
     def kind(point):
-        return re.sub(r' \(\d+, erwartet: \d+\)', '', point)
+        return re.sub(r' \([^()]*erwartet: \d+\)', '', point)
 
     seen = {kind(p) for p in own}
     lines = []
