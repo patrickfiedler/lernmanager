@@ -171,6 +171,12 @@ def name_filter(person):
     return f"{part('nachname')}, {part('vorname')}"
 
 
+@app.template_filter('punkte')
+def punkte_filter(value):
+    """16.0 -> '16', 16.5 -> '16,5'."""
+    return '–' if value is None else f'{round(value, 2):g}'.replace('.', ',')
+
+
 @app.template_filter('slugify')
 def slugify_filter(text):
     """Convert text to URL-friendly slug."""

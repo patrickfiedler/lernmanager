@@ -248,6 +248,16 @@ def test_grading_runs_list_shows_classed_and_classless_runs(app, client, as_admi
     assert "mehrere Klassen" in body
 
 
+def test_review_page_shows_total_of_maximum(app, client, as_admin):
+    _, task_id, run_id = _setup()
+    s1 = _student("Mueller", "Anna", "mueller.anna")
+    result_id = models.create_grading_result(run_id, task_id, s1, "mueller.anna",
+                                             [{"name": "X", "score": 16.5, "max_score": 20}],
+                                             llm_total_score=16.5, llm_max_score=20)
+    body = as_admin.get(f'/admin/grading-result/{result_id}/review').get_data(as_text=True)
+    assert 'Gesamt: <span class="live-total">16,5 / 20</span>' in body
+
+
 # ?klasse=<id>: review and release one class of a run
 def _two_classes():
     k6a, task_id, run_id = _setup()

@@ -52,6 +52,7 @@
 </style>
 {% set doc = result.document %}
 {% set files_gone = run.media_purged_at %}
+{% set total = result.teacher_total_score if result.teacher_total_score is not none else result.llm_total_score %}
 <div class="grid grid-2" style="align-items: start;">
     <div style="position: sticky; top: 0.5rem;" id="doc-panel" data-view="{{ grading_view }}">
         <div class="flex flex-between flex-center mb-1" style="gap: 0.5rem; flex-wrap: wrap;">
@@ -192,8 +193,8 @@
                 <tfoot>
                     <tr>
                         <td><strong>Gesamt</strong></td>
-                        <td>{{ result.llm_total_score }}</td>
-                        <td><strong id="live-total">{{ result.teacher_total_score if result.teacher_total_score is not none else result.llm_total_score }}</strong></td>
+                        <td style="white-space: nowrap;">{{ result.llm_total_score|punkte }} / {{ result.llm_max_score|punkte }}</td>
+                        <td style="white-space: nowrap;"><strong class="live-total">{{ total|punkte }} / {{ result.llm_max_score|punkte }}</strong></td>
                     </tr>
                 </tfoot>
             </table>
@@ -206,6 +207,7 @@
                 {% endif %}
                 <button type="submit" name="action" value="skip" class="btn btn-secondary" formnovalidate>Überspringen</button>
             </div>
+            <strong style="align-self: center; font-size: 1.15rem;">Gesamt: <span class="live-total">{{ total|punkte }} / {{ result.llm_max_score|punkte }}</span></strong>
             <div class="flex gap-1">
                 <button type="submit" name="action" value="save" class="btn btn-secondary">Speichern</button>
                 <button type="submit" name="action" value="save_next" class="btn btn-primary">Geprüft, weiter →</button>
@@ -270,7 +272,9 @@ function recompute() {
     document.querySelectorAll('.criteria-score').forEach(input => {
         total += parseFloat(input.value) || 0;
     });
-    document.getElementById('live-total').textContent = total;
+    const german = n => n.toLocaleString('de-DE', {maximumFractionDigits: 2, useGrouping: false});
+    const text = german(total) + ' / ' + {% if result.llm_max_score is none %}'–'{% else %}german({{ result.llm_max_score }}){% endif %};
+    document.querySelectorAll('.live-total').forEach(el => { el.textContent = text; });
 }
 
 document.querySelectorAll('.criterion-row').forEach(row => {
