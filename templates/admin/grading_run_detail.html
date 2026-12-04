@@ -2,8 +2,8 @@
 
 {% block title %}Bewertungslauf {{ run.display_name }} - Lernmanager{% endblock %}
 
-{% macro klasse_select(r) %}
-                    <form method="POST" action="{{ url_for('admin_grading_result_klasse', result_id=r.id) }}">
+{% macro klasse_select(r, klasse_filter) %}
+                    <form method="POST" action="{{ url_for('admin_grading_result_klasse', result_id=r.id, klasse=klasse_filter) }}">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <select name="klasse_id" onchange="this.form.submit()" aria-label="Klasse für {{ r.nachname or r.netzwerk_id }}" style="max-width: 9rem;">
                             <option value="">automatisch</option>
@@ -24,6 +24,18 @@
     {% endif %}
 </div>
 
+{% if klasse_options|length > 1 or klasse_filter %}
+<nav class="mb-2" style="display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center;" aria-label="Nach Klasse filtern">
+    <a href="{{ url_for('admin_grading_run_detail', run_id=run.id) }}" class="btn btn-sm {{ 'btn-secondary' if klasse_filter else 'btn-primary' }}"
+       {% if not klasse_filter %}aria-current="true"{% endif %}>Alle ({{ results|length }}{% if all_open_count %} · {{ all_open_count }} offen{% endif %})</a>
+    {% for k in klasse_options %}
+    <a href="{{ url_for('admin_grading_run_detail', run_id=run.id, klasse=k.id) }}" class="btn btn-sm {{ 'btn-primary' if klasse_filter == k.id else 'btn-secondary' }}"
+       {% if klasse_filter == k.id %}aria-current="true"{% endif %}>{{ k.name }} ({{ k.count }}{% if k.open_count %} · {{ k.open_count }} offen{% endif %})</a>
+    {% endfor %}
+    {% if klasse_filter and without_klasse %}<small class="text-muted">{{ without_klasse }} ohne Klasse nur unter „Alle“</small>{% endif %}
+</nav>
+{% endif %}
+
 {% set done_count = reviewable|length - open_results|length %}
 <div class="card mb-2" style="border: 2px solid var(--primary, #2563eb);">
     <div style="padding: 1rem;">
@@ -31,15 +43,15 @@
         <h2 style="margin: 0 0 0.25rem;">⏳ Bewertung läuft noch</h2>
         <p class="text-muted" style="margin: 0;">Sobald die KI fertig ist, kannst du hier prüfen. Stand: siehe Technik unten.</p>
         {% elif open_results %}
-        <h2 style="margin: 0 0 0.5rem;">{{ open_results|length }} von {{ reviewable|length }} Schülern noch zu prüfen</h2>
+        <h2 style="margin: 0 0 0.5rem;">{% if filter_klasse %}{{ filter_klasse.name }}: {% endif %}{{ open_results|length }} von {{ reviewable|length }} Schülern noch zu prüfen</h2>
         <progress value="{{ done_count }}" max="{{ reviewable|length }}" style="width: 100%; margin-bottom: 0.75rem;"></progress>
-        <a href="{{ url_for('admin_grading_result_review', result_id=open_results[0].id) }}" class="btn btn-primary">
+        <a href="{{ url_for('admin_grading_result_review', result_id=open_results[0].id, klasse=klasse_filter) }}" class="btn btn-primary">
             {{ 'Prüfung fortsetzen' if done_count else 'Prüfung starten' }} →</a>
         {% elif no_conflict %}
-        <h2 style="margin: 0 0 0.5rem;">✅ Alle Schüler geprüft</h2>
-        <form method="POST" action="{{ url_for('admin_grading_run_release_bulk', run_id=run.id) }}">
+        <h2 style="margin: 0 0 0.5rem;">✅ Alle Schüler{% if filter_klasse %} der {{ filter_klasse.name }}{% endif %} geprüft</h2>
+        <form method="POST" action="{{ url_for('admin_grading_run_release_bulk', run_id=run.id, klasse=klasse_filter) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-            <button type="submit" class="btn btn-primary">{{ no_conflict|length }} Ergebnisse freigeben</button>
+            <button type="submit" class="btn btn-primary">{{ no_conflict|length }} Ergebnisse{% if filter_klasse %} der {{ filter_klasse.name }}{% endif %} freigeben</button>
         </form>
         {% elif needs_decision %}
         <h2 style="margin: 0;">⚠️ Noch {{ needs_decision|length }} Entscheidung(en) offen, siehe unten</h2>
@@ -112,7 +124,7 @@
             {% for r in needs_decision %}
             <li>
                 {{ r|name }} —
-                <a href="{{ url_for('admin_grading_result_supersede', result_id=r.id) }}">Vergleichen &amp; entscheiden</a>
+                <a href="{{ url_for('admin_grading_result_supersede', result_id=r.id, klasse=klasse_filter) }}">Vergleichen &amp; entscheiden</a>
             </li>
             {% endfor %}
         </ul>
@@ -128,12 +140,12 @@
             {% for r in non_submitters %}
             <tr>
                 <td>{% if r.student_id %}{{ r|name }}{% else %}—{% endif %}{% if not r.student_id %}<span class="badge badge-warning">nicht zugeordnet ({{ r.netzwerk_id }})</span>{% endif %}</td>
-                {% if is_admin %}<td style="width: 1%;">{{ klasse_select(r) }}</td>{% endif %}
+                {% if is_admin %}<td style="width: 1%;">{{ klasse_select(r, klasse_filter) }}</td>{% endif %}
                 <td style="width: 1%; white-space: nowrap;">
                     {% if r.status == 'active' %}
                     <span class="badge badge-success">✅ freigegeben</span>
                     {% elif r.student_id %}
-                    <form method="POST" action="{{ url_for('admin_grading_result_confirm', result_id=r.id) }}" style="display: inline;">
+                    <form method="POST" action="{{ url_for('admin_grading_result_confirm', result_id=r.id, klasse=klasse_filter) }}" style="display: inline;">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="btn btn-sm btn-secondary">Bestätigen</button>
                     </form>
@@ -189,13 +201,13 @@
                 <td>{{ r.teacher_total_score if r.teacher_total_score is not none else '—' }}</td>
                 {% if is_admin %}
                 <td>
-                    {{ klasse_select(r) }}
+                    {{ klasse_select(r, klasse_filter) }}
                 </td>
                 {% endif %}
                 <td>
                     {% if r.status in ('imported', 'under_review', 'corrected') and r.student_id %}
-                    <a href="{{ url_for('admin_grading_result_review', result_id=r.id) }}" class="btn btn-sm {{ 'btn-primary' if r.is_open else 'btn-secondary' }}">Prüfen</a>
-                    <form method="POST" action="{{ url_for('admin_grading_result_discard', result_id=r.id) }}" style="display: inline;">
+                    <a href="{{ url_for('admin_grading_result_review', result_id=r.id, klasse=klasse_filter) }}" class="btn btn-sm {{ 'btn-primary' if r.is_open else 'btn-secondary' }}">Prüfen</a>
+                    <form method="POST" action="{{ url_for('admin_grading_result_discard', result_id=r.id, klasse=klasse_filter) }}" style="display: inline;">
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="btn btn-sm btn-secondary">Verwerfen</button>
                     </form>

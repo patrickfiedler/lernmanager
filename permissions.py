@@ -92,10 +92,10 @@ def can_see_grading_result(result):
     can fix the class by hand: a move or a wrongly filed student would otherwise show
     a foreign run to the new teacher (grading_result.klasse_id)."""
     ids = visible_klasse_ids()
-    return ids is None or bool(ids & _grading_result_klassen(result))
+    return ids is None or bool(ids & grading_result_klassen(result))
 
 
-def _grading_result_klassen(result):
+def grading_result_klassen(result):
     if result['klasse_id']:  # set by hand on the run page, wins over everything
         return {result['klasse_id']}
     student_id = result['student_id']
@@ -109,11 +109,31 @@ def visible_grading_results(run_id):
     return [r for r in models.list_grading_results(run_id) if can_see_grading_result(r)]
 
 
+def grading_results_in_klasse(results, klasse_id):
+    """The class filter on the run pages, same rule as visibility. A student in two
+    classes of the topic shows under both; an unmatched login only without a filter."""
+    if not klasse_id:
+        return results
+    return [r for r in results if klasse_id in grading_result_klassen(r)]
+
+
+def grading_klasse_options(results, selected=None):
+    """Classes to filter these results by, cut to what this user may see. The
+    selected one stays listed even when its last result was moved elsewhere."""
+    per_result = [grading_result_klassen(r) for r in results]
+    options = []
+    for k in visible_klassen():
+        count = sum(1 for ids in per_result if k['id'] in ids)
+        if count or k['id'] == selected:
+            options.append(dict(k, count=count))
+    return options
+
+
 def grading_run_viewers(results):
     """Reverse lookup for the admin: which active teachers see these results of a
     run, and how many of them. Same rule as can_see_grading_result, read from the
     other side. Deactivated accounts are left out, they cannot log in."""
-    klassen = [_grading_result_klassen(r) for r in results]
+    klassen = [grading_result_klassen(r) for r in results]
     viewers = []
     for teacher in models.list_teachers():
         count = sum(1 for k in klassen if teacher['klasse_ids'] & k)

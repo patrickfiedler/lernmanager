@@ -1472,6 +1472,22 @@ def admin_grading_run_rename(run_id):
 
 # --- Page A: grading_run_detail (teacher-review-ui.md §2 -- class-level view) ---
 
+def _grading_klasse_filter():
+    """?klasse=<id> on the run pages, None = all. Carried through every link and
+    redirect of the review flow; url_for drops it when None."""
+    klasse_id = request.args.get('klasse', type=int)
+    if klasse_id and not permissions.can_see_klasse(klasse_id):
+        abort(404)
+    return klasse_id or None
+
+
+def _to_grading_run(run_id):
+    return redirect(url_for('admin_grading_run_detail', run_id=run_id, klasse=_grading_klasse_filter()))
+
+
+def _to_grading_review(result_id):
+    return redirect(url_for('admin_grading_result_review', result_id=result_id, klasse=_grading_klasse_filter()))
+
 @app.route('/admin/grading-run/<int:run_id>')
 @staff_required
 def admin_grading_run_detail(run_id):
@@ -1482,8 +1498,12 @@ def admin_grading_run_detail(run_id):
 
     results = permissions.visible_grading_results(run_id)
     whole_run = permissions.can_see_whole_grading_run(run_id)
-    non_submitters = [r for r in results if models.is_non_submitter_result(r)]
-    reviewable = [r for r in results if not models.is_non_submitter_result(r)]
+    # results stays the whole (visible) run: files, deletion and Technik are about
+    # that. Everything about reviewing and releasing uses the class's share.
+    klasse_filter = _grading_klasse_filter()
+    shown = permissions.grading_results_in_klasse(results, klasse_filter)
+    non_submitters = [r for r in shown if models.is_non_submitter_result(r)]
+    reviewable = [r for r in shown if not models.is_non_submitter_result(r)]
 
     # Bulk-release partition (teacher-review-ui.md §4): results with an
     # already-active sibling for the same (student, task) need a supersede
@@ -1508,7 +1528,11 @@ def admin_grading_run_detail(run_id):
     job_status = _grading_job_status(run['job_id']) if not run['graded_at'] else None
 
     queue = models.get_grading_run_review_queue(run_id, results)
-    open_results = [r for r in queue if models.grading_result_is_open(r)]
+    all_open = [r for r in queue if models.grading_result_is_open(r)]
+    open_results = permissions.grading_results_in_klasse(all_open, klasse_filter)
+    klasse_options = permissions.grading_klasse_options(results, klasse_filter)
+    for k in klasse_options:
+        k['open_count'] = len(permissions.grading_results_in_klasse(all_open, k['id']))
     open_ids = {r['id'] for r in open_results}
     for r in reviewable:
         r['is_open'] = r['id'] in open_ids
@@ -1521,6 +1545,9 @@ def admin_grading_run_detail(run_id):
         all_klassen=models.get_all_klassen() if permissions.is_admin() else [],
         non_submitters=non_submitters, no_conflict=no_conflict, needs_decision=needs_decision,
         whole_run=whole_run, job_status=job_status,
+        klasse_filter=klasse_filter, klasse_options=klasse_options, all_open_count=len(all_open),
+        filter_klasse=next((k for k in klasse_options if k['id'] == klasse_filter), None),
+        without_klasse=sum(1 for r in results if not permissions.grading_result_klassen(r)),
         override_rate=models.get_grading_run_override_rate(run_id) if whole_run else None,
         reports=models.list_grading_reports(run_id) if whole_run else [],
         corrected_count=models.count_grading_results_corrected(
@@ -1572,7 +1599,8 @@ def admin_grading_run_delete(run_id):
 def admin_grading_run_release_bulk(run_id):
     permissions.require_grading_run(run_id)
     released = skipped = 0
-    results = permissions.visible_grading_results(run_id)
+    results = permissions.grading_results_in_klasse(
+        permissions.visible_grading_results(run_id), _grading_klasse_filter())
     with models.grading_audit(session['admin_id'], 'release_bulk', [r['id'] for r in results]):
         for r in results:
             if r['status'] not in ('imported', 'under_review', 'corrected'):
@@ -1590,7 +1618,7 @@ def admin_grading_run_release_bulk(run_id):
     if released:
         _sync_grading_reports(run_id)
     models.maybe_auto_purge_grading_run(run_id)
-    return redirect(url_for('admin_grading_run_detail', run_id=run_id))
+    return _to_grading_run(run_id)
 
 
 @app.route('/admin/grading-run/<int:run_id>/purge-media', methods=['POST'])
@@ -1641,7 +1669,7 @@ def admin_grading_result_confirm(result_id):
     except ValueError as e:
         flash(f'Konnte nicht bestätigt werden: {e}', 'danger')
     models.maybe_auto_purge_grading_run(result['grading_run_id'])
-    return redirect(url_for('admin_grading_run_detail', run_id=result['grading_run_id']))
+    return _to_grading_run(result['grading_run_id'])
 
 
 @app.route('/admin/grading-result/<int:result_id>/discard', methods=['POST'])
@@ -1656,7 +1684,7 @@ def admin_grading_result_discard(result_id):
         models.discard_grading_result(result_id)
     flash('Verworfen.', 'success')
     models.maybe_auto_purge_grading_run(result['grading_run_id'])
-    return redirect(url_for('admin_grading_run_detail', run_id=result['grading_run_id']))
+    return _to_grading_run(result['grading_run_id'])
 
 
 @app.route('/admin/grading-result/<int:result_id>/klasse', methods=['POST'])
@@ -1672,7 +1700,7 @@ def admin_grading_result_klasse(result_id):
     with models.grading_audit(session['admin_id'], 'assign_klasse', [result_id]):
         models.set_grading_result_klasse(result_id, klasse_id)
     flash('Klasse zugeordnet.', 'success')
-    return redirect(url_for('admin_grading_run_detail', run_id=result['grading_run_id']))
+    return _to_grading_run(result['grading_run_id'])
 
 
 # --- Page B: grading_review (teacher-review-ui.md §3-5 -- per-student review flow) ---
@@ -1686,7 +1714,10 @@ def admin_grading_result_review(result_id):
         flash('Ergebnis nicht gefunden.', 'danger')
         return redirect(url_for('admin_klassen'))
     run = permissions.require_grading_run(result['grading_run_id'])
-    own_results = permissions.visible_grading_results(run['id'])
+    klasse_filter = _grading_klasse_filter()
+    # the queue: this user's results, narrowed to the class being reviewed
+    own_results = permissions.grading_results_in_klasse(
+        permissions.visible_grading_results(run['id']), klasse_filter)
 
     if request.method == 'POST':
         action = request.form.get('action', 'save')
@@ -1696,8 +1727,8 @@ def admin_grading_result_review(result_id):
             # distinct from Speichern & Weiter, which does persist edits first.
             nxt = models.get_next_in_review_queue(run['id'], result_id, own_results)
             if nxt:
-                return redirect(url_for('admin_grading_result_review', result_id=nxt['id']))
-            return redirect(url_for('admin_grading_run_detail', run_id=run['id']))
+                return _to_grading_review(nxt['id'])
+            return _to_grading_run(run['id'])
 
         criteria = []
         for i, c in enumerate(result['criteria']):
@@ -1721,12 +1752,12 @@ def admin_grading_result_review(result_id):
         if action == 'save_next':
             nxt = models.get_next_in_review_queue(run['id'], result_id, own_results)
             if nxt:
-                return redirect(url_for('admin_grading_result_review', result_id=nxt['id']))
+                return _to_grading_review(nxt['id'])
             flash('Prüfung abgeschlossen -- zurück zur Übersicht.', 'success')
-            return redirect(url_for('admin_grading_run_detail', run_id=run['id']))
+            return _to_grading_run(run['id'])
 
         flash('Gespeichert.', 'success')
-        return redirect(url_for('admin_grading_result_review', result_id=result_id))
+        return _to_grading_review(result_id)
 
     result = models.get_grading_result(result_id)  # re-fetch: GET always shows latest saved state
     queue = models.get_grading_run_review_queue(run['id'], own_results)
@@ -1743,6 +1774,8 @@ def admin_grading_result_review(result_id):
 
     return render_template(
         'admin/grading_review.html', result=result, run=run, position=position,
+        klasse_filter=klasse_filter,
+        filter_klasse=models.get_klasse(klasse_filter) if klasse_filter else None,
         queue_total=len(queue), remaining_open=remaining_open, hints=models.grading_result_hints(result),
         prev_result=prev_result, supersede_conflict=supersede_conflict,
         # The saved choice always wins; where a preview is missing the page says
@@ -1781,7 +1814,7 @@ def admin_grading_result_supersede(result_id):
 
     if not active or active['id'] == result_id:
         flash('Kein Konflikt (mehr) für dieses Ergebnis.', 'warning')
-        return redirect(url_for('admin_grading_run_detail', run_id=run['id']))
+        return _to_grading_run(run['id'])
 
     if request.method == 'POST':
         winner = request.form.get('winner')
@@ -1798,9 +1831,10 @@ def admin_grading_result_supersede(result_id):
             flash('Bestehende Bewertung behalten.', 'success')
         models.maybe_auto_purge_grading_run(run['id'])
         models.maybe_auto_purge_grading_run(active_run_id)
-        return redirect(url_for('admin_grading_run_detail', run_id=run['id']))
+        return _to_grading_run(run['id'])
 
-    return render_template('admin/grading_supersede.html', challenger=challenger, active=active, run=run)
+    return render_template('admin/grading_supersede.html', challenger=challenger, active=active, run=run,
+                           klasse_filter=_grading_klasse_filter())
 
 
 _INLINE_IMAGE_EXTS = {'.jpg', '.jpeg', '.png', '.gif', '.webp'}

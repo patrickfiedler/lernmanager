@@ -5,7 +5,7 @@
 {% block content %}
 <div class="flex flex-between flex-center mb-2">
     <h1>⚖️ Welche Bewertung soll gelten?</h1>
-    <a href="{{ url_for('admin_grading_run_detail', run_id=run.id) }}" class="btn btn-secondary">← Zur Übersicht</a>
+    <a href="{{ url_for('admin_grading_run_detail', run_id=run.id, klasse=klasse_filter) }}" class="btn btn-secondary">← Zur Übersicht</a>
 </div>
 <p class="text-muted" style="margin-top: -0.5rem;">
     {% if challenger.student_id %}{{ challenger|name }}{% else %}{{ challenger.netzwerk_id }}{% endif %}

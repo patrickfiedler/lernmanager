@@ -17,9 +17,9 @@
         {% if position %}<span class="text-muted" style="font-size: 1rem;">{{ position }} / {{ queue_total }}</span>{% endif %}
         {% if remaining_open %}<span class="badge badge-warning">noch {{ remaining_open }} offen</span>{% else %}<span class="badge badge-success">alle geprüft</span>{% endif %}
     </h1>
-    <a href="{{ url_for('admin_grading_run_detail', run_id=run.id) }}" class="btn btn-secondary">← Zur Übersicht</a>
+    <a href="{{ url_for('admin_grading_run_detail', run_id=run.id, klasse=klasse_filter) }}" class="btn btn-secondary">← Zur Übersicht</a>
 </div>
-<p class="text-muted" style="margin-top: -0.5rem;">{% if run.klasse_name %}{{ run.klasse_name }} · {% endif %}{{ run.rubric }} · {{ result.document_file or '—' }}</p>
+<p class="text-muted" style="margin-top: -0.5rem;">{% if filter_klasse %}<span class="badge badge-primary">nur {{ filter_klasse.name }}</span> {% elif run.klasse_name %}{{ run.klasse_name }} · {% endif %}{{ run.rubric }} · {{ result.document_file or '—' }}</p>
 
 {% if queue_total %}<progress value="{{ queue_total - remaining_open }}" max="{{ queue_total }}" style="width: 100%;" class="mb-2"></progress>{% endif %}
 
@@ -34,7 +34,7 @@
     <div style="padding: 0.75rem 1rem; background: #fffbeb; color: #92400e;" class="flex flex-between flex-center">
         <span>⚠️ Für diesen Schüler ist bereits eine andere Bewertung freigegeben
         (Lauf vom {{ supersede_conflict.created_at }}).</span>
-        <a href="{{ url_for('admin_grading_result_supersede', result_id=result.id) }}" class="btn btn-sm btn-secondary">Vergleichen</a>
+        <a href="{{ url_for('admin_grading_result_supersede', result_id=result.id, klasse=klasse_filter) }}" class="btn btn-sm btn-secondary">Vergleichen</a>
     </div>
 </div>
 {% endif %}
@@ -202,7 +202,7 @@
         <div class="flex flex-between mt-2" style="position: sticky; bottom: 0; background: white; padding: 0.75rem 0; border-top: 1px solid #e5e7eb;">
             <div class="flex gap-1">
                 {% if prev_result %}
-                <a href="{{ url_for('admin_grading_result_review', result_id=prev_result.id) }}" class="btn btn-secondary">← Zurück</a>
+                <a href="{{ url_for('admin_grading_result_review', result_id=prev_result.id, klasse=klasse_filter) }}" class="btn btn-secondary">← Zurück</a>
                 {% endif %}
                 <button type="submit" name="action" value="skip" class="btn btn-secondary" formnovalidate>Überspringen</button>
             </div>

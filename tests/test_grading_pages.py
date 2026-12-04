@@ -246,3 +246,47 @@ def test_grading_runs_list_shows_classed_and_classless_runs(app, client, as_admi
     assert "unit-3-bilder-entdecken" in body
     assert "unit-2-sb3-bergweg" in body
     assert "mehrere Klassen" in body
+
+
+# ?klasse=<id>: review and release one class of a run
+def _two_classes():
+    k6a, task_id, run_id = _setup()
+    k6b = models.create_klasse("6b")
+    models.create_klasse("9z")  # nobody in this run
+    ids = {}
+    for name, klasse_id in (("Anna", k6a), ("Bert", k6b)):
+        student_id = _student(name, name, name.lower())
+        models.add_student_to_klasse(student_id, klasse_id)
+        ids[name] = models.create_grading_result(run_id, task_id, student_id, name.lower(),
+                                                 [{"name": "X", "score": 1, "max_score": 1}])
+    return k6a, k6b, run_id, ids
+
+
+def test_filter_offers_only_classes_of_the_run(app, client, as_admin):
+    k6a, k6b, run_id, _ = _two_classes()
+    body = as_admin.get(f'/admin/grading-run/{run_id}').get_data(as_text=True)
+    nav = body.split('aria-label="Nach Klasse filtern"')[1].split('</nav>')[0]
+    assert '6a (1' in nav and '6b (1' in nav and '9z' not in nav
+
+
+def test_filtered_page_and_review_queue_show_one_class(app, client, as_admin):
+    k6a, k6b, run_id, ids = _two_classes()
+    body = as_admin.get(f'/admin/grading-run/{run_id}?klasse={k6b}').get_data(as_text=True)
+    assert 'Bert, Bert' in body and 'Anna, Anna' not in body
+    assert f'/admin/grading-result/{ids["Bert"]}/review?klasse={k6b}' in body
+
+    # saving the last student of the class ends the review, back to the filtered page
+    token = _csrf_token(as_admin)
+    resp = as_admin.post(f'/admin/grading-result/{ids["Bert"]}/review?klasse={k6b}',
+                         data={"csrf_token": token, "action": "save_next"})
+    assert resp.headers['Location'].endswith(f'/admin/grading-run/{run_id}?klasse={k6b}')
+
+
+def test_bulk_release_stays_inside_the_filter(app, client, as_admin):
+    k6a, k6b, run_id, ids = _two_classes()
+    for result_id in ids.values():
+        models.save_grading_result_review(result_id, models.get_grading_result(result_id)["criteria"])
+    as_admin.post(f'/admin/grading-run/{run_id}/release-bulk?klasse={k6a}',
+                  data={"csrf_token": _csrf_token(as_admin)})
+    assert models.get_grading_result(ids["Anna"])["status"] == "active"
+    assert models.get_grading_result(ids["Bert"])["status"] != "active"
