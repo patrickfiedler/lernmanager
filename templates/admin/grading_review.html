@@ -13,23 +13,22 @@
 {% block container_class %}container-wide{% endblock %}
 
 {% block content %}
-<div class="flex flex-between flex-center mb-2">
+<div class="review-head">
     <h1>
         {% if result.student_id %}{{ result|name }}{% else %}{{ result.netzwerk_id }} (nicht zugeordnet){% endif %}
         {% if position %}<span class="text-muted" style="font-size: 1rem;">{{ position }} / {{ queue_total }}</span>{% endif %}
         {% if remaining_open %}<span class="badge badge-warning">noch {{ remaining_open }} offen</span>{% else %}<span class="badge badge-success">alle geprüft</span>{% endif %}
     </h1>
-    <a href="{{ url_for('admin_grading_run_detail', run_id=run.id, klasse=klasse_filter) }}" class="btn btn-secondary">← Zur Übersicht</a>
+    <span class="text-muted">{% if filter_klasse %}<span class="badge badge-primary">nur {{ filter_klasse.name }}</span> {% elif run.klasse_name %}{{ run.klasse_name }} · {% endif %}{{ run.rubric }} · {{ result.document_file or '—' }}</span>
+    <span>
+        {% if hints.unconfirmed %}<span style="border-left: 3px solid #dc2626; padding-left: 0.4rem;">⚠️ {{ hints.unconfirmed }} Kriterium/Kriterien musst du bestätigen</span>{% endif %}
+        {% if hints.zero %}<span style="border-left: 3px solid #f59e0b; padding-left: 0.4rem; margin-left: 0.5rem;">{{ hints.zero }} mit 0 Punkten: genauer ansehen</span>{% endif %}
+        {% if not hints.unconfirmed and not hints.zero %}<span style="color: #166534;">👍 Keine Auffälligkeiten, kurzer Blick genügt</span>{% endif %}
+    </span>
+    <a href="{{ url_for('admin_grading_run_detail', run_id=run.id, klasse=klasse_filter) }}" class="btn btn-secondary btn-sm">← Zur Übersicht</a>
 </div>
-<p class="text-muted" style="margin-top: -0.5rem;">{% if filter_klasse %}<span class="badge badge-primary">nur {{ filter_klasse.name }}</span> {% elif run.klasse_name %}{{ run.klasse_name }} · {% endif %}{{ run.rubric }} · {{ result.document_file or '—' }}</p>
 
-{% if queue_total %}<progress value="{{ queue_total - remaining_open }}" max="{{ queue_total }}" style="width: 100%;" class="mb-2"></progress>{% endif %}
-
-<p class="mb-2" style="font-size: 0.9rem;">
-    {% if hints.unconfirmed %}<span style="border-left: 3px solid #dc2626; padding-left: 0.4rem;">⚠️ {{ hints.unconfirmed }} Kriterium/Kriterien musst du bestätigen</span>{% endif %}
-    {% if hints.zero %}<span style="border-left: 3px solid #f59e0b; padding-left: 0.4rem; margin-left: 0.5rem;">{{ hints.zero }} mit 0 Punkten: genauer ansehen</span>{% endif %}
-    {% if not hints.unconfirmed and not hints.zero %}<span style="color: #166534;">👍 Keine Auffälligkeiten, kurzer Blick genügt</span>{% endif %}
-</p>
+{% if queue_total %}<progress value="{{ queue_total - remaining_open }}" max="{{ queue_total }}" class="review-progress"></progress>{% endif %}
 
 {% if supersede_conflict %}
 <div class="card mb-2" style="border: 1px solid #f59e0b;">
@@ -46,8 +45,35 @@
    the criteria column has a bounded width while the preview gets the rest.
    Narrower: the usual equal columns (grid-2). */
 .container.container-wide { max-width: none; }
+.review-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 1rem; font-size: 0.9rem; margin-bottom: 0.25rem; }
+.review-head h1 { font-size: 1.35rem; margin: 0; }
+.review-head > :last-child { margin-left: auto; }
+.review-progress { width: 100%; height: 0.5rem; margin-bottom: 0.5rem; flex: none; }
+#doc-panel { position: sticky; top: 0.5rem; }
+.review-grid { align-items: start; }
+.preview-pages { padding: 0.75rem; max-height: 70vh; overflow: auto; display: flex; flex-direction: column; gap: 0.75rem; }
 @media (min-width: 1100px) {
     .review-grid { grid-template-columns: minmax(0, 1fr) clamp(480px, 36vw, 560px); }
+}
+/* Large enough window: the page itself fills it and each column scrolls alone. */
+@media (min-width: 1100px) and (min-height: 600px) {
+    body { height: 100vh; display: flex; flex-direction: column; }
+    body > nav { margin-bottom: 0; }
+    body > footer { padding: 0.25rem 0 !important; }
+    .container.container-wide { flex: 1; min-height: 0; width: 100%; display: flex; flex-direction: column; padding-bottom: 0; }
+    .review-grid { flex: 1; min-height: 0; grid-template-rows: minmax(0, 1fr); align-items: stretch; }
+    /* Left: one scroll area; the view switch stays on top of it. */
+    #doc-panel { position: static; min-height: 0; overflow: auto; }
+    .view-bar { position: sticky; top: 0; z-index: 1; background: var(--gray-100); padding-bottom: 0.25rem; }
+    .preview-pages { max-height: none; overflow: visible; }
+    /* Card frames cost height and width here. */
+    .review-grid .card { padding: 0.75rem; }
+    .review-grid .card-header { font-size: 1rem; margin-bottom: 0.5rem; padding-bottom: 0.25rem; }
+    .preview-pages { padding: 0.5rem 0 0; }
+    /* Right: criteria scroll, the buttons stay at the bottom. */
+    #review-form { display: flex; flex-direction: column; min-height: 0; }
+    #review-form > .card { flex: 0 1 auto; min-height: 0; overflow: auto; margin-bottom: 0; }
+    #review-form > .review-actions { margin-top: auto; }
 }
 /* Wider than this, a portrait page is larger than printed and mostly scrolling. */
 .preview-page { display: block; width: 100%; max-width: 1100px; margin: 0 auto; }
@@ -64,9 +90,9 @@
 {% set doc = result.document %}
 {% set files_gone = run.media_purged_at %}
 {% set total = result.teacher_total_score if result.teacher_total_score is not none else result.llm_total_score %}
-<div class="grid grid-2 review-grid" style="align-items: start;">
-    <div style="position: sticky; top: 0.5rem;" id="doc-panel" data-view="{{ grading_view }}">
-        <div class="flex flex-between flex-center mb-1" style="gap: 0.5rem; flex-wrap: wrap;">
+<div class="grid grid-2 review-grid">
+    <div id="doc-panel" data-view="{{ grading_view }}">
+        <div class="view-bar flex flex-between flex-center mb-1" style="gap: 0.5rem; flex-wrap: wrap;">
             <div class="view-switch" role="group" aria-label="Ansicht">
                 <button type="button" data-view="ki">✨ KI-Sicht</button>
                 <button type="button" data-view="vorschau">🖼️ Vorschau</button>
@@ -96,7 +122,7 @@
             <p class="text-muted" style="font-size: 0.8rem; margin: 0; padding: 0.5rem 0.75rem 0;">
                 Mit LibreOffice gerendert, kann von Word/PowerPoint abweichen. Im Zweifel die Datei öffnen.
             </p>
-            <div style="padding: 0.75rem; max-height: 70vh; overflow: auto; display: flex; flex-direction: column; gap: 0.75rem;">
+            <div class="preview-pages">
                 {% for page in doc.pages %}
                 <a href="{{ url_for('download_grading_media', relpath=page) }}" target="_blank" title="Seite {{ loop.index }} groß öffnen" class="preview-page">
                     <img src="{{ url_for('download_grading_media', relpath=page) }}" alt="Seite {{ loop.index }}" loading="lazy"
@@ -211,7 +237,7 @@
             </table>
         </div>
 
-        <div class="flex flex-between mt-2" style="position: sticky; bottom: 0; background: white; padding: 0.75rem 0; border-top: 1px solid #e5e7eb;">
+        <div class="review-actions flex flex-between" style="position: sticky; bottom: 0; background: white; padding: 0.75rem; border-top: 1px solid #e5e7eb;">
             <div class="flex gap-1">
                 {% if prev_result %}
                 <a href="{{ url_for('admin_grading_result_review', result_id=prev_result.id, klasse=klasse_filter) }}" class="btn btn-secondary">← Zurück</a>
