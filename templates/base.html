@@ -98,7 +98,7 @@
     </nav>
     {% endif %}
 
-    <div class="container">
+    <div class="container {% block container_class %}{% endblock %}">
         {% if preview %}
         <div class="alert alert-info preview-banner">
             👁 Vorschau als <strong>{{ preview.name }}</strong>

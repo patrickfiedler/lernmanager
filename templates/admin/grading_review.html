@@ -10,6 +10,8 @@
 } %}
 {% set has_vision = result.criteria|selectattr('source', 'equalto', 'vision')|list|length > 0 %}
 
+{% block container_class %}container-wide{% endblock %}
+
 {% block content %}
 <div class="flex flex-between flex-center mb-2">
     <h1>
@@ -40,6 +42,15 @@
 {% endif %}
 
 <style>
+/* Side-by-side review wants the whole window: no 1200px cap, and from 1100px on
+   the criteria column has a bounded width while the preview gets the rest.
+   Narrower: the usual equal columns (grid-2). */
+.container.container-wide { max-width: none; }
+@media (min-width: 1100px) {
+    .review-grid { grid-template-columns: minmax(0, 1fr) clamp(480px, 36vw, 560px); }
+}
+/* Wider than this, a portrait page is larger than printed and mostly scrolling. */
+.preview-page { display: block; width: 100%; max-width: 1100px; margin: 0 auto; }
 /* The panel's data-view decides what shows: KI-Sicht, Vorschau, or both stacked. */
 #doc-panel[data-view="ki"] .view-preview,
 #doc-panel[data-view="vorschau"] .view-ki { display: none; }
@@ -53,7 +64,7 @@
 {% set doc = result.document %}
 {% set files_gone = run.media_purged_at %}
 {% set total = result.teacher_total_score if result.teacher_total_score is not none else result.llm_total_score %}
-<div class="grid grid-2" style="align-items: start;">
+<div class="grid grid-2 review-grid" style="align-items: start;">
     <div style="position: sticky; top: 0.5rem;" id="doc-panel" data-view="{{ grading_view }}">
         <div class="flex flex-between flex-center mb-1" style="gap: 0.5rem; flex-wrap: wrap;">
             <div class="view-switch" role="group" aria-label="Ansicht">
@@ -87,7 +98,7 @@
             </p>
             <div style="padding: 0.75rem; max-height: 70vh; overflow: auto; display: flex; flex-direction: column; gap: 0.75rem;">
                 {% for page in doc.pages %}
-                <a href="{{ url_for('download_grading_media', relpath=page) }}" target="_blank" title="Seite {{ loop.index }} groß öffnen">
+                <a href="{{ url_for('download_grading_media', relpath=page) }}" target="_blank" title="Seite {{ loop.index }} groß öffnen" class="preview-page">
                     <img src="{{ url_for('download_grading_media', relpath=page) }}" alt="Seite {{ loop.index }}" loading="lazy"
                          style="width: 100%; border: 1px solid #d1d5db; border-radius: 4px; background: white;">
                 </a>
