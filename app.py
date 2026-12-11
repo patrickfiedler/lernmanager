@@ -9177,9 +9177,6 @@ def set_security_headers(response):
     lost the next time certbot rewrites the server block.
     """
     response.headers.setdefault('X-Content-Type-Options', 'nosniff')
-    # HSTS: browsers use HTTPS only. They remember it for max-age and cannot be
-    # told otherwise early, so start with 1 day; raise to 31536000 (1 year) later.
-    response.headers.setdefault('Strict-Transport-Security', 'max-age=86400')
     return response
 
 
