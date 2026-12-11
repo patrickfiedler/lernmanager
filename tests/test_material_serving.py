@@ -65,6 +65,7 @@ def test_nosniff_on_every_response(as_admin, app, tmp_path):
     for url in ["/login", f"/admin/thema/{task_id}", f"/material/{mat['id']}/download"]:
         r = as_admin.get(url)
         assert r.headers.get("X-Content-Type-Options") == "nosniff", url
+        assert r.headers.get("Strict-Transport-Security", "").startswith("max-age="), url
 
 
 def test_accel_redirect_marks_documents_as_attachment(as_admin, app, tmp_path):
