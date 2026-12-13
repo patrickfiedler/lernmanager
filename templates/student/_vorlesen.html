@@ -1,0 +1,12 @@
+{# Read-aloud bar (static/js/vorlesen.js). Only present when the teacher switched
+   it on for this student and the topic has audio. #}
+{% if vorlesen_clips %}
+<div id="vorlesen-leiste" class="vorlesen-leiste" role="toolbar" aria-label="Vorlesen" hidden>
+    <button type="button" class="btn btn-secondary" data-vorlesen-knopf="zurueck">⏮ Zurück</button>
+    <button type="button" class="btn btn-primary" data-vorlesen-knopf="nochmal">🔊 Vorlesen</button>
+    <button type="button" class="btn btn-secondary" data-vorlesen-knopf="weiter">Weiter ⏭</button>
+    <button type="button" class="btn btn-secondary" data-vorlesen-knopf="stopp">■ Stopp</button>
+</div>
+<script type="application/json" id="vorlesen-clips">{{ vorlesen_clips|tojson }}</script>
+<script src="{{ url_for('static', filename='js/vorlesen.js') }}" defer></script>
+{% endif %}

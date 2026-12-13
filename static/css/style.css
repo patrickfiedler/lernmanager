@@ -2921,3 +2921,31 @@ body.split-pane-active .container {
     outline: 2px solid var(--primary, #3b82f6);
     outline-offset: 2px;
 }
+
+/* Read-aloud (static/js/vorlesen.js). Blue on purpose: amber means open/Zusatz
+   here, green means done. */
+::highlight(vorlesen) { background-color: #bfdbfe; color: #111827; }
+.vorlesen-markiert { background-color: #bfdbfe; color: #111827; }
+
+.vorlesen-leiste {
+    position: fixed;
+    bottom: 0.75rem;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 950;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.5rem;
+    width: max-content;
+    max-width: calc(100vw - 1rem);
+    padding: 0.5rem;
+    background: #fff;
+    border: var(--box-border-w) solid #93c5fd;
+    border-radius: var(--box-radius);
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15);
+}
+
+.vorlesen-leiste[hidden] { display: none; }
+body.vorlesen-aktiv { padding-bottom: 5rem; }
+body.vorlesen-aktiv .ai-toast { bottom: 5rem; }

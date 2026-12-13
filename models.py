@@ -201,6 +201,7 @@ def init_db():
                 step_checkboxes INTEGER NOT NULL DEFAULT 0,  -- on for new students: create_student passes 1 (migrate_054)
                 demo_practice INTEGER NOT NULL DEFAULT 0,  -- demo account: practice pool without gates (migrate_067)
                 preview_of_admin INTEGER DEFAULT NULL,  -- sandbox student of this admin/teacher (migrate_069)
+                vorlesen INTEGER NOT NULL DEFAULT 0,  -- teacher switch: read-aloud buttons (migrate_102)
                 netzwerk_id TEXT  -- surname.firstname school network ID, matches scan-folders' folder names (grading-service-deployment.md §Phase 2)
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_student_netzwerk_id ON student(netzwerk_id) WHERE netzwerk_id IS NOT NULL;

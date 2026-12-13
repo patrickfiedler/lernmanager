@@ -26,6 +26,7 @@ import markdown as md
 import step_keys
 import export_mbi
 import uebung
+import vorlesen
 
 import config
 import models
@@ -2520,6 +2521,17 @@ def admin_schueler_lernpfad(student_id):
     return redirect(url_for('admin_schueler_detail', student_id=student_id))
 
 
+@app.route('/admin/schueler/<int:student_id>/vorlesen', methods=['POST'])
+@staff_required
+def admin_schueler_vorlesen(student_id):
+    """Read-aloud buttons for this student (migrate_102)."""
+    permissions.require_student(student_id)
+    an = 1 if request.form.get('vorlesen') == 'on' else 0
+    models.update_student_setting(student_id, 'vorlesen', an)
+    flash('Vorlesen eingeschaltet. ✅' if an else 'Vorlesen ausgeschaltet.', 'success')
+    return redirect(url_for('admin_schueler_detail', student_id=student_id))
+
+
 @app.route('/admin/schueler/<int:student_id>/demo-ueben', methods=['POST'])
 @staff_required
 def admin_schueler_demo_practice(student_id):
@@ -2839,6 +2851,11 @@ def _extract_import_zip_files(tmp_id, imported_targets):
     try:
         with zipfile.ZipFile(tmp_path) as zf:
             zip_names = set(zf.namelist())
+            for task_id, task_data in imported_targets:
+                anzahl = vorlesen.aus_zip(zf, task_data.get('unit_slug'), task_id,
+                                          (models.get_task(task_id) or {}).get('unit_slug'))
+                if anzahl:
+                    flash(f"Vorlesen: {anzahl} Aufnahmen für „{task_data.get('name')}“.", 'success')
             os.makedirs(config.UPLOAD_FOLDER, exist_ok=True)
             upload_dir = os.path.abspath(config.UPLOAD_FOLDER)
             for task_id, task_data in imported_targets:
@@ -3197,10 +3214,12 @@ def admin_thema_bearbeiten(task_id):
 def admin_thema_loeschen(task_id):
     import sqlite3
     impact = models.get_task_deletion_impact(task_id)
+    unit_slug = (models.get_task(task_id) or {}).get('unit_slug')
     try:
         artifact_disk_filenames, material_pfade = models.delete_task(task_id)
         _unlink_artifact_files(artifact_disk_filenames)
         _unlink_material_files(material_pfade)
+        vorlesen.loeschen(task_id, unit_slug)
         removed = []
         if impact['artifact_files']:
             removed.append(f"{impact['artifact_files']} Abgabe(n)")
@@ -3508,6 +3527,27 @@ def _send_upload(pfad):
     except PermissionError as e:
         app.logger.error(f'Download permission error: {e}')
         abort(403)
+
+
+def _vorlesen_clips(student, task_id):
+    """{shown line: audio URL} for a student page, {} if read-aloud is off."""
+    if not student or not student['vorlesen']:
+        return {}
+    unit_slug = models.get_task(task_id)['unit_slug']
+    return {text: url_for('vorlesen_datei', task_id=task_id, name=name)
+            for text, name in vorlesen.clips(task_id, unit_slug).items()}
+
+
+@app.route('/vorlesen/<int:task_id>/<name>')
+def vorlesen_datei(task_id, name):
+    """One read-aloud clip. Curriculum audio, so any logged-in user may hear it."""
+    if 'admin_id' not in session and 'student_id' not in session:
+        abort(404)
+    task = models.get_task(task_id)
+    pfad = task and vorlesen.datei_pfad(task_id, task['unit_slug'], name)
+    if not pfad:
+        abort(404)
+    return send_file(os.path.abspath(pfad), mimetype='audio/ogg', max_age=86400)
 
 
 @app.route('/material/<int:material_id>/download')
@@ -6278,6 +6318,7 @@ def student_klasse(slug):
         if uebung_fragen else None
 
     return render_template('student/klasse.html',
+                           vorlesen_clips=_vorlesen_clips(student, task['task_id']),
                            uebung=uebung_fragen,
                            uebung_url=uebung_url,
                            uebung_max=uebung.ANTWORT_MAX,
@@ -6994,6 +7035,7 @@ def _handle_quiz(student_id, student, task, slug, quiz_json_str, subtask_id=None
     shuffled_quiz = {'questions': shuffled_questions}
 
     return render_template('student/quiz.html',
+                           vorlesen_clips=_vorlesen_clips(student, task['task_id']),
                            student=student,
                            task=task,
                            quiz=shuffled_quiz,

@@ -23,6 +23,7 @@ import config
 import inline_images
 import models
 import uebung
+import vorlesen
 from utils import (allowed_file, material_filename, material_pfad, is_reserved_material_folder,
                    bundled_files, file_extension, GALERIE_EXTENSIONS)
 
@@ -116,6 +117,8 @@ def extract_zip_materials(zip_path, task_data, task_id=None, unit_slug=None, dry
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 dest.write_bytes(zf.read(entry))
                 extracted.append(name)
+        if not dry_run and task_id:
+            vorlesen.aus_zip(zf, task.get('unit_slug'), task_id, unit_slug)
     return extracted
 
 
