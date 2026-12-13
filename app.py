@@ -3538,6 +3538,29 @@ def _vorlesen_clips(student, task_id):
             for text, name in vorlesen.clips(task_id, unit_slug).items()}
 
 
+VORLESEN_AKTIONEN = {'angezeigt', 'start', 'nochmal', 'weiter', 'zurueck', 'stopp', 'ende'}
+
+
+@app.route('/schueler/vorlesen/klick', methods=['POST'])
+@student_required
+def student_vorlesen_klick():
+    """Log one use of the read-aloud bar (event_type 'vorlesen').
+
+    'angezeigt' = the bar was there, so no clicks can be told from no audio;
+    'ende' = a clip played to its end. Data about a student's reading: stays in
+    analytics_events, which is deleted with the student."""
+    daten = request.get_json(silent=True)
+    daten = daten if isinstance(daten, dict) else {}
+    if daten.get('aktion') not in VORLESEN_AKTIONEN:
+        return '', 400   # not abort(): the 400 handler redirects
+    zahlen = {k: daten[k] for k in ('thema', 'aufgabe', 'zeile', 'zeilen') if type(daten.get(k)) is int}
+    models.log_analytics_event(
+        'vorlesen', session['student_id'], 'student',
+        {'aktion': daten['aktion'], 'seite': 'quiz' if daten.get('seite') == 'quiz' else 'aufgabe',
+         'text': str(daten.get('text') or '')[:200], **zahlen})
+    return '', 204
+
+
 @app.route('/vorlesen/<int:task_id>/<name>')
 def vorlesen_datei(task_id, name):
     """One read-aloud clip. Curriculum audio, so any logged-in user may hear it."""

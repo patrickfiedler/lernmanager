@@ -19,7 +19,7 @@
                 var range = document.createRange();
                 range.setStart(parts[0], 0);
                 range.setEnd(parts[parts.length - 1], parts[parts.length - 1].length);
-                found.push({range: range, url: clips[key], element: parts[0].parentElement});
+                found.push({range: range, url: clips[key], element: parts[0].parentElement, text: key});
             }
             parts = [];
         }
@@ -41,7 +41,20 @@
     var bar = document.getElementById('vorlesen-leiste');
     var again = bar.querySelector('[data-vorlesen-knopf="nochmal"]');
     var audio = new Audio();
-    var current = -1, marked = null;
+    var current = -1, marked = null, playing = null;
+
+    /* Every use is logged: action, page, line. Never in the way of playing. */
+    function log(aktion, line) {
+        var data = {aktion: aktion, seite: bar.dataset.seite, thema: Number(bar.dataset.thema)};
+        if (bar.dataset.aufgabe) data.aufgabe = Number(bar.dataset.aufgabe);
+        if (line) { data.zeile = line.number; data.zeilen = line.total; data.text = line.text; }
+        fetch(bar.dataset.logUrl, {
+            method: 'POST', credentials: 'same-origin', keepalive: true,
+            headers: {'Content-Type': 'application/json',
+                      'X-CSRFToken': document.querySelector('meta[name="csrf-token"]').content},
+            body: JSON.stringify(data)
+        }).catch(function () {});
+    }
 
     function unmark() {
         if (window.CSS && CSS.highlights) CSS.highlights.delete('vorlesen');
@@ -49,11 +62,13 @@
         marked = null;
     }
 
-    function play(index) {
+    function play(index, aktion) {
         var all = lines();
         if (!all.length) return;
         current = Math.max(0, Math.min(index, all.length - 1));
         var line = all[current];
+        playing = {number: current + 1, total: all.length, text: line.text};
+        log(aktion, playing);
         unmark();
         var details = line.element.closest('details');
         if (details) details.open = true;
@@ -70,16 +85,19 @@
     }
 
     var actions = {
-        zurueck: function () { play(current - 1); },
-        nochmal: function () { play(current < 0 ? 0 : current); },
-        weiter: function () { play(current + 1); },
-        stopp: function () { audio.pause(); unmark(); }
+        zurueck: function () { play(current - 1, 'zurueck'); },
+        nochmal: function () { play(current < 0 ? 0 : current, current < 0 ? 'start' : 'nochmal'); },
+        weiter: function () { play(current + 1, current < 0 ? 'start' : 'weiter'); },
+        stopp: function () { audio.pause(); unmark(); log('stopp', playing); }
     };
     bar.querySelectorAll('[data-vorlesen-knopf]').forEach(function (button) {
         button.addEventListener('click', actions[button.dataset.vorlesenKnopf]);
     });
 
+    audio.addEventListener('ended', function () { log('ende', playing); });
+
     if (lines().length) {
+        log('angezeigt');
         bar.hidden = false;
         document.body.classList.add('vorlesen-aktiv');
     }

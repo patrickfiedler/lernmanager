@@ -76,3 +76,21 @@ def test_student_hears_only_when_switched_on(tmp_path, monkeypatch, client, db):
     with client.session_transaction() as session:
         session['student_id'] = student_id
     assert client.get(urls['gut']).data == OGG
+
+
+def test_clicks_are_logged(client, db, monkeypatch):
+    monkeypatch.setitem(app_module.app.config, 'WTF_CSRF_ENABLED', False)
+    seen = []
+    # The app's own request logging calls the same function, with keywords.
+    monkeypatch.setattr(models, 'log_analytics_event',
+                        lambda *a, **k: seen.append(a) if a else None)
+    student_id = models.create_student('Muster', 'Mia', 'mia', 'pw')
+    with client.session_transaction() as session:
+        session['student_id'] = student_id
+    url = '/schueler/vorlesen/klick'
+    assert client.post(url, json={'aktion': 'weiter', 'seite': 'quiz', 'thema': 3, 'zeile': '2',
+                                  'text': 'x' * 500, 'fremd': 1}).status_code == 204
+    assert seen == [('vorlesen', student_id, 'student',
+                     {'aktion': 'weiter', 'seite': 'quiz', 'text': 'x' * 200, 'thema': 3})]
+    assert client.post(url, json={'aktion': 'anderes'}).status_code == 400
+    assert client.post(url, data='kein json').status_code == 400

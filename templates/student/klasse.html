@@ -608,6 +608,7 @@
     <a href="{{ url_for('student_dashboard') }}" class="btn btn-primary mt-1">← Zurück zum Dashboard</a>
 </div>
 {% endif %}
+{% set vorlesen_seite = 'aufgabe' %}{% set vorlesen_aufgabe = current_index + 1 if active_subtask else none %}
 {% include 'student/_vorlesen.html' %}
 {% endblock %}
 
