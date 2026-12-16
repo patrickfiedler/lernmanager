@@ -31,6 +31,19 @@ def test_quiz_free_text_only_with_the_class_switch(db):
     assert 'short_answer' in _types(appmod._warmup_pool(student_id, 'practice'))
 
 
+def test_seilbahn_gets_no_free_text_in_the_warmup(db):
+    import app as appmod
+    student_id, klasse_id = _student()
+    _completed_topic_with_quiz(student_id, klasse_id, MIXED_QUIZ)
+    models.set_klasse_warmup_freitext(klasse_id, True)
+    with models.db_session() as conn:
+        conn.execute("UPDATE student SET lernpfad = 'seilbahn' WHERE id = ?", (student_id,))
+
+    warmup = _types(appmod._warmup_pool(student_id, 'warmup'))
+    assert warmup and 'short_answer' not in warmup
+    assert 'short_answer' in _types(appmod._warmup_pool(student_id, 'practice'))
+
+
 def test_at_most_one_free_text_question():
     pool = [{'task_id': 1, 'subtask_id': i, 'question_hash': str(i), 'completed_at': None,
              'question': {'type': 'short_answer', 'text': f'F{i}', 'rubric': 'r'}} for i in range(5)]

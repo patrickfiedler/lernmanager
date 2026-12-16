@@ -239,7 +239,8 @@
         <p style="margin-bottom: 0.75rem; font-size: 0.9rem; color: #4b5563;">
             Nimmt Freitext-Fragen aus Quizzen und Checkpoints ins Aufwärmen und Üben auf, höchstens eine von drei
             Aufwärm-Fragen. Jede Antwort wird von der KI bewertet: ein paar Sekunden Wartezeit, und sie zählt gegen das
-            stündliche KI-Limit. Ohne Haken bleibt das Aufwärmen bei Fragen mit sofortiger Rückmeldung.
+            stündliche KI-Limit. Schüler auf der Seilbahn bekommen
+            beim Aufwärmen keine Freitext-Fragen. Ohne Haken bleibt das Aufwärmen bei Fragen mit sofortiger Rückmeldung.
         </p>
         <form method="POST" action="{{ url_for('admin_klasse_warmup_freitext', klasse_id=klasse.id) }}" class="flex gap-1 flex-center">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

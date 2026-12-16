@@ -8914,10 +8914,13 @@ def _warmup_pool(student_id, phase):
 
     Free text: practice always admits checkpoint free text. A class with
     klasse.warmup_freitext admits free text from checkpoints and ordinary quizzes
-    in both phases (Chemie 2026-11-18). One place, so the page and the answer
-    endpoint can never build different pools.
+    in both phases (Chemie 2026-11-18). Seilbahn students get no free text in the
+    warm-up, whatever the class says; their practice mode is unchanged. One place,
+    so the page and the answer endpoint can never build different pools.
     """
     free_text = models.student_has_warmup_freitext(student_id)
+    if phase == 'warmup' and models.get_student(student_id)['lernpfad'] == 'seilbahn':
+        free_text = False
     return models.get_warmup_question_pool(
         student_id, include_short_answer=phase == 'practice' or free_text,
         quiz_free_text=free_text)
