@@ -271,3 +271,45 @@ def test_page_and_answer_route_agree_on_question_numbers(app, client):
     antwort = client.post('/schueler/thema/tabellen/aufgabe/1/uebung',
                           json={'frage': 2, 'text': 'Eine ausführliche Antwort hier.'})
     assert antwort.get_json()['musterloesung'] == 'MUSTER'
+
+
+# ---------- log ----------
+
+def _log(sid):
+    with models.db_session() as conn:
+        return [tuple(r) for r in conn.execute(
+            'SELECT eingestellt, standard, wirksam, hoechste FROM hilfe_anzeige '
+            'WHERE student_id = ? ORDER BY id', (sid,))]
+
+
+def test_log_writes_one_row_per_change_not_per_view(app, client):
+    sid, _ = _schueler(standard=1)
+    _seite(client, sid)
+    _seite(client, sid)
+    assert _log(sid) == [(None, 1, 1, 2)]                 # (own, topic default, shown, highest)
+    models.update_student_setting(sid, 'hilfe_stufe', 2)
+    _seite(client, sid)
+    models.update_student_setting(sid, 'hilfe_stufe', None)
+    _seite(client, sid)
+    assert _log(sid) == [(None, 1, 1, 2), (2, 1, 2, 2), (None, 1, 1, 2)]
+
+
+def test_no_log_without_help_and_none_for_the_sandbox(app, client):
+    sid, task_id = _schueler()
+    with models.db_session() as conn:
+        conn.execute("UPDATE subtask SET beschreibung = '1. Nur Text' WHERE task_id = ?", (task_id,))
+    _seite(client, sid)
+    assert _log(sid) == []
+    with models.db_session() as conn:
+        conn.execute("UPDATE subtask SET beschreibung = ? WHERE task_id = ?", (TEXT, task_id))
+        conn.execute("UPDATE student SET preview_of_admin = 1 WHERE id = ?", (sid,))
+    _seite(client, sid)
+    assert _log(sid) == []
+
+
+def test_deleting_a_student_deletes_the_log(app, client):
+    sid, _ = _schueler()
+    _seite(client, sid)
+    assert _log(sid)
+    models.delete_student(sid)
+    assert _log(sid) == []

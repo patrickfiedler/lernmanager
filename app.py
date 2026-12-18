@@ -6345,8 +6345,11 @@ def student_klasse(slug):
     uebung_url = url_for('student_uebung_antwort', slug=slug, position=subtasks.index(active) + 1) \
         if uebung_fragen else None
 
-    hilfe_vorhanden = bool(active) and max(hilfe.hoechste_stufe(active.get('beschreibung')),
-                                            uebung.hoechste_stufe(active.get('uebung_json'))) > 0
+    hilfe_hoechste = max(hilfe.hoechste_stufe(active.get('beschreibung')),
+                         uebung.hoechste_stufe(active.get('uebung_json'))) if active else 0
+    hilfe_vorhanden = hilfe_hoechste > 0
+    if hilfe_vorhanden:
+        models.log_hilfe_anzeige(student_id, active['id'], task['task_id'], hilfe_hoechste)
 
     return render_template('student/klasse.html',
                            hilfe_stufe=hilfe_stufe, hilfe_vorhanden=hilfe_vorhanden,

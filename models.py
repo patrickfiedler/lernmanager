@@ -3856,13 +3856,43 @@ def set_task_hilfe_standard(task_id, stufe):
         conn.execute("UPDATE task SET hilfe_standard = ? WHERE id = ?", (stufe or 0, task_id))
 
 
-def hilfe_stufe_for(student_id, task_id):
-    """Help level one student gets in one topic: own setting, else the topic's default."""
+def hilfe_einstellung(student_id, task_id):
+    """(own setting or None, the topic's default) of one student in one topic."""
     with db_session() as conn:
         row = conn.execute(
             "SELECT s.hilfe_stufe, t.hilfe_standard FROM student s, task t WHERE s.id = ? AND t.id = ?",
             (student_id, task_id)).fetchone()
-    return hilfe.effektive_stufe(row['hilfe_stufe'], row['hilfe_standard']) if row else 0
+    return (row['hilfe_stufe'], row['hilfe_standard']) if row else (None, 0)
+
+
+def hilfe_stufe_for(student_id, task_id):
+    """Help level one student gets in one topic: own setting, else the topic's default."""
+    return hilfe.effektive_stufe(*hilfe_einstellung(student_id, task_id))
+
+
+def log_hilfe_anzeige(student_id, subtask_id, task_id, hoechste):
+    """Note which help level this student sees in an Aufgabe that has help.
+
+    One row per change of setting or effective level, so a log of page views
+    does not grow with the views. Sandbox students (preview) are not logged.
+    Returns True if a row was written.
+    """
+    eingestellt, standard = hilfe_einstellung(student_id, task_id)
+    wirksam = hilfe.effektive_stufe(eingestellt, standard)
+    with db_session() as conn:
+        if conn.execute("SELECT preview_of_admin FROM student WHERE id = ?", (student_id,)).fetchone()['preview_of_admin']:
+            return False
+        letzte = conn.execute(
+            "SELECT eingestellt, standard, wirksam, hoechste FROM hilfe_anzeige "
+            "WHERE student_id = ? AND subtask_id = ? ORDER BY id DESC LIMIT 1",
+            (student_id, subtask_id)).fetchone()
+        neu = (eingestellt, standard, wirksam, hoechste)
+        if letzte and tuple(letzte) == neu:
+            return False
+        conn.execute(
+            "INSERT INTO hilfe_anzeige (student_id, subtask_id, eingestellt, standard, wirksam, hoechste) "
+            "VALUES (?, ?, ?, ?, ?, ?)", (student_id, subtask_id) + neu)
+    return True
 
 
 def set_task_seilbahn_of(task_id, unit_slug):
