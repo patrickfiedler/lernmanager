@@ -7,7 +7,7 @@ is lost. This module computes the same keys from the Markdown on the server, so
 a content edit can carry ticks from the old wording to the new one.
 
 The text rule must stay identical to the browser's: top-level `ol > li`, nested
-lists removed, whitespace collapsed, djb2 over UTF-16 code units, base 36.
+lists and help blocks (`div.hilfe`, hilfe.py) removed, whitespace collapsed, djb2 over UTF-16 code units, base 36.
 """
 import difflib
 import re
@@ -42,7 +42,8 @@ class _StepCollector(HTMLParser):
             if tag == 'li' and len(self.stack) >= 2 and self.stack[-2] == 'ol' \
                     and 'li' not in self.stack[:-1]:
                 self.current, self.step_depth = [], depth
-        elif self.skip_depth is None and tag in ('ul', 'ol'):
+        elif self.skip_depth is None and (tag in ('ul', 'ol') or (
+                tag == 'div' and 'hilfe' in (dict(attrs).get('class') or '').split())):
             self.skip_depth = depth
 
     def handle_endtag(self, tag):

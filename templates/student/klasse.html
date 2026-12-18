@@ -1058,7 +1058,7 @@ wireGateCard('inline-gate');
         // Nested sub-items are excluded so that editing a sub-bullet does not
         // silently drop the tick on the step it belongs to.
         const clone = li.cloneNode(true);
-        clone.querySelectorAll('ul, ol, .step-box').forEach(n => n.remove());
+        clone.querySelectorAll('ul, ol, .step-box, .hilfe').forEach(n => n.remove());
         return clone.textContent.replace(/\s+/g, ' ').trim();
     }
 
@@ -1195,7 +1195,7 @@ wireGateCard('inline-gate');
 
         li.addEventListener('click', ev => {
             // Links, buttons and form controls inside a step keep their own job.
-            if (ev.target.closest('a, button, input, textarea, select, label, summary')) return;
+            if (ev.target.closest('a, button, input, textarea, select, label, summary, .hilfe')) return;
             // Highlighting a sentence to read it is not a click.
             if (String(window.getSelection())) return;
             setDone(li, !li.classList.contains('step-done'));

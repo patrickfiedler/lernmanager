@@ -1692,6 +1692,36 @@ body.easy-reading-mode .task-content ol > li {
     margin-bottom: 1.5rem;
 }
 
+/* A step with a help block (hilfe.py) is rendered with <p>, its neighbour often too;
+   a <p> brings its own bottom margin. Without this the steps with and without
+   help would be spaced differently. */
+.task-content ol > li > p:last-child {
+    margin-bottom: 0;
+}
+
+/* Additional help under a step. The nested level of the box tokens: it is a hint
+   for the step above, not something the system acts on. */
+.task-content .hilfe {
+    margin-top: 0.6rem;
+    padding: var(--box-pad-nested);
+    background: var(--box-neutral-bg);
+    border: var(--box-border-w-nested) solid var(--box-neutral-border);
+    border-radius: var(--box-radius);
+}
+
+.task-content .hilfe::before {
+    content: "💡 Zusätzliche Hilfe";
+    display: block;
+    margin-bottom: 0.25rem;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--gray-700);
+}
+
+.task-content .hilfe > :last-child {
+    margin-bottom: 0;
+}
+
 /* Arbeitsschritte abhaken (opt-in per student, state lives in localStorage).
 
    Deliberately NOT a box. The boxed controls below -- .task-complete and the

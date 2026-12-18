@@ -25,6 +25,7 @@ from markupsafe import Markup
 import markdown as md
 import step_keys
 import export_mbi
+import hilfe
 import uebung
 import vorlesen
 
@@ -82,20 +83,22 @@ compress = Compress(app)
 # ============ Template Filters ============
 
 @app.template_filter('markdown')
-def markdown_filter(text, materials=None):
+def markdown_filter(text, materials=None, hilfe_stufe=0):
     """Convert markdown text to HTML.
 
     `materials`: the topic's materials, so `![alt](material:<datei>)` can
     resolve. Without them such an image shows as its alt text.
+    `hilfe_stufe`: help level of the reader (hilfe.py). 0 = no help blocks, so a
+    page that forgets it shows too little rather than too much.
     """
     if not text:
         return ''
-    text = uebung.mit_platzhalter(normalize_markdown_lists(text))
+    text = uebung.mit_platzhalter(hilfe.filtern(normalize_markdown_lists(text), hilfe_stufe))
     extensions = ['nl2br', 'fenced_code', 'tables', 'sane_lists',
                   inline_images.InlineImageExtension(_inline_image_resolver(materials)),
                   key_combos.KeyComboExtension(config.KEY_COMBO_MODIFIERS),
                   file_names.FileNameExtension()]
-    html = md.markdown(text, extensions=extensions, tab_length=3)
+    html = hilfe.als_html(md.markdown(text, extensions=extensions, tab_length=3))
     return Markup(html)
 
 

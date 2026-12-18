@@ -1,0 +1,104 @@
+"""Additional help blocks in an Aufgabe text (hilfe.py)."""
+import pytest
+
+import hilfe
+import step_keys
+from app import markdown_filter
+
+TEXT = """### Tabelle
+
+1. Zeichne eine Tabelle.
+   [hilfe 1]
+   Schreibe jedes **Beispiel** als Stichpunkt.
+   [/hilfe]
+   [hilfe 2]
+   Beispiel aus dem Sport.
+   [/hilfe]
+2. Lies S. 10.
+3. Ohne Hilfe.
+"""
+
+
+def _render(stufe):
+    return str(markdown_filter(TEXT, hilfe_stufe=stufe))
+
+
+def test_blocks_above_the_level_are_not_in_the_page():
+    assert 'class="hilfe"' not in _render(0)
+    assert _render(1).count('class="hilfe"') == 1
+    assert 'Beispiel aus dem Sport' not in _render(1)
+    assert _render(2).count('class="hilfe"') == 2
+    assert 'Beispiel aus dem Sport' in _render(2)
+
+
+def test_default_level_shows_no_help():
+    assert 'class="hilfe"' not in str(markdown_filter(TEXT))
+
+
+def test_markers_never_reach_the_page():
+    for stufe in (0, 1, 2):
+        html = _render(stufe)
+        assert '[hilfe' not in html and '[/hilfe' not in html and 'HILFE' not in html
+
+
+def test_block_stays_inside_its_step_and_renders_markdown():
+    html = _render(2)
+    assert '<strong>Beispiel</strong>' in html
+    assert html.count('<ol>') == 1                      # numbering does not restart
+    assert html.index('Zeichne') < html.index('class="hilfe"') < html.index('Lies S. 10')
+
+
+def test_step_keys_do_not_depend_on_the_level():
+    schritte = [step_keys.step_texts(_render(s)) for s in (0, 1, 2)]
+    assert schritte[0] == schritte[1] == schritte[2]
+    assert schritte[0] == ['Zeichne eine Tabelle.', 'Lies S. 10.', 'Ohne Hilfe.']
+
+
+def test_list_inside_a_block_does_not_change_the_step():
+    text = '1. Schritt.\n   [hilfe 1]\n   Merke:\n\n   - eins\n   - zwei\n   [/hilfe]\n2. Zweiter.\n'
+    assert step_keys.step_texts(str(markdown_filter(text, hilfe_stufe=1))) == ['Schritt.', 'Zweiter.']
+
+
+def test_highest_level():
+    assert hilfe.hoechste_stufe(TEXT) == 2
+    assert hilfe.hoechste_stufe('1. nichts') == 0
+    assert hilfe.hoechste_stufe(None) == 0
+
+
+def test_own_setting_beats_the_topic_default():
+    assert hilfe.effektive_stufe(None, 1) == 1
+    assert hilfe.effektive_stufe(None, None) == 0
+    assert hilfe.effektive_stufe(0, 2) == 0       # "keine" is a choice, not "unset"
+    assert hilfe.effektive_stufe(2, 0) == 2
+
+
+def test_valid_text_has_no_errors():
+    assert hilfe.validate({'beschreibung': TEXT}, 'A') == []
+    assert hilfe.validate({'beschreibung': '1. Nur Text'}, 'A') == []
+
+
+@pytest.mark.parametrize('beschreibung, teil', [
+    ('1. Schritt\n   [hilfe 1]\n   Text\n', 'nicht geschlossen'),
+    ('1. Schritt\n   Text\n   [/hilfe]\n', 'ohne öffnenden'),
+    ('1. Schritt\n   [hilfe 1]\n   [hilfe 2]\n   x\n   [/hilfe]\n   [/hilfe]\n', 'innerhalb'),
+    ('1. Schritt\n   [hilfe 1]\n   [/hilfe]\n', 'leer'),
+    ('[hilfe 1]\ntext\n[/hilfe]\n', 'nummerierten Schritt'),
+    ('1. Schritt\n[hilfe 1]\ntext\n[/hilfe]\n', 'einrücken'),
+    ('1. Schritt\n   [hilfe 2]\n   text\n   [/hilfe]\n', 'ohne Stufe 1'),
+    ('1. Schritt\n   [hilfe 2]\n   a\n   [/hilfe]\n   [hilfe 1]\n   b\n   [/hilfe]\n', 'Reihenfolge'),
+    ('1. Schritt\n   [hilfe 1]\n   a\n   [/hilfe]\n   [hilfe 1]\n   b\n   [/hilfe]\n', 'Reihenfolge'),
+])
+def test_validation_errors(beschreibung, teil):
+    fehler = hilfe.validate({'beschreibung': beschreibung}, 'A')
+    assert any(teil in f for f in fehler), fehler
+
+
+def test_each_step_starts_again_at_level_one():
+    text = ('1. Eins\n   [hilfe 1]\n   a\n   [/hilfe]\n   [hilfe 2]\n   b\n   [/hilfe]\n'
+            '2. Zwei\n   [hilfe 1]\n   c\n   [/hilfe]\n')
+    assert hilfe.validate({'beschreibung': text}, 'A') == []
+
+
+def test_markers_only_in_the_description():
+    sub = {'beschreibung': '1. x', 'tipps': '[hilfe 1]\nx\n[/hilfe]'}
+    assert any("nicht in 'tipps'" in f for f in hilfe.validate(sub, 'A'))
