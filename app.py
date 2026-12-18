@@ -2743,6 +2743,7 @@ def admin_thema_drucken(task_id):
     for sub in subtasks:
         sub['materials'] = models.get_materials_for_subtask(task_id, sub['id'])
     return render_template('student/print_tasks.html', task=task, subtasks=subtasks, single=False,
+                           hilfe_stufe=max(hilfe.STUFEN),   # teacher: the whole text
                            topic_materials=models.get_materials(task_id),
                            client_school_ok=_client_in_school_network())
 
@@ -6343,7 +6344,11 @@ def student_klasse(slug):
     uebung_url = url_for('student_uebung_antwort', slug=slug, position=subtasks.index(active) + 1) \
         if uebung_fragen else None
 
+    hilfe_stufe = models.hilfe_stufe_for(student_id, task['task_id'])
+    hilfe_vorhanden = bool(active) and hilfe.hoechste_stufe(active.get('beschreibung')) > 0
+
     return render_template('student/klasse.html',
+                           hilfe_stufe=hilfe_stufe, hilfe_vorhanden=hilfe_vorhanden,
                            vorlesen_clips=_vorlesen_clips(student, task['task_id']),
                            uebung=uebung_fragen,
                            uebung_url=uebung_url,
@@ -8657,6 +8662,7 @@ def student_print_topic(slug):
     models.apply_material_variants(student_id, klasse['id'], models.get_task(task['task_id']),
                                    subtasks, topic_materials, *(sub['materials'] for sub in subtasks))
     return render_template('student/print_tasks.html', task=task, subtasks=subtasks, single=False,
+                           hilfe_stufe=models.hilfe_stufe_for(student_id, task['task_id']),
                            topic_materials=topic_materials,
                            client_school_ok=_client_in_school_network())
 
@@ -8677,6 +8683,7 @@ def student_print_subtask(slug, position):
     models.apply_material_variants(student_id, klasse['id'], models.get_task(task['task_id']),
                                    [subtask], topic_materials, subtask['materials'])
     return render_template('student/print_tasks.html', task=task, subtasks=[subtask], single=True,
+                           hilfe_stufe=models.hilfe_stufe_for(student_id, task['task_id']),
                            topic_materials=topic_materials,
                            client_school_ok=_client_in_school_network())
 
@@ -8760,6 +8767,12 @@ def student_settings():
         models.update_student_setting(student_id, 'llm_transparency_mode', transparency_mode)
         step_checkboxes = 1 if request.form.get('step_checkboxes') == 'on' else 0
         models.update_student_setting(student_id, 'step_checkboxes', step_checkboxes)
+        # 'auto' = NULL = the topic's own default. A value outside 0-2 keeps the old setting.
+        wahl = request.form.get('hilfe_stufe', 'auto')
+        if wahl == 'auto':
+            models.update_student_setting(student_id, 'hilfe_stufe', None)
+        elif wahl in ('0', '1', '2'):
+            models.update_student_setting(student_id, 'hilfe_stufe', int(wahl))
 
         flash('Einstellungen gespeichert! ✅', 'success')
         return redirect(url_for('student_settings'))

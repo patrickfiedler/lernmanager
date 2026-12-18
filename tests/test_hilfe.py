@@ -142,8 +142,68 @@ def test_default_level_round_trip_and_reimport(db):
     assert 'hilfe_standard' not in models.export_task_to_dict(other)
 
 
-def test_effective_level_of_a_student(db):
-    task = {'hilfe_standard': 1}
-    assert models.hilfe_stufe_for({'hilfe_stufe': None}, task) == 1
-    assert models.hilfe_stufe_for({'hilfe_stufe': 0}, task) == 0
-    assert models.hilfe_stufe_for({'hilfe_stufe': 2}, {'hilfe_standard': 0}) == 2
+def _schueler(standard=None):
+    """A student in a class with the unit assigned. Returns (student_id, task_id)."""
+    daten = _unit(name='Tabellen') if standard is None else _unit(name='Tabellen', hilfe_standard=standard)
+    task_id = import_task.import_task(daten)
+    klasse = models.create_klasse('7a')
+    sid = models.create_student('N', 'anna', 'anna', 'pw')
+    models.add_student_to_klasse(sid, klasse)
+    models.assign_task_to_student(sid, klasse, task_id)
+    return sid, task_id
+
+
+def _seite(client, sid):
+    with client.session_transaction() as sess:
+        sess['student_id'] = sid
+    return client.get('/schueler/thema/tabellen?aufgabe=1').get_data(as_text=True)
+
+
+def test_effective_level_of_a_student(app):
+    sid, task_id = _schueler(standard=1)
+    assert models.hilfe_stufe_for(sid, task_id) == 1
+    models.update_student_setting(sid, 'hilfe_stufe', 0)
+    assert models.hilfe_stufe_for(sid, task_id) == 0       # "keine" is a choice, not "unset"
+    models.update_student_setting(sid, 'hilfe_stufe', None)
+    assert models.hilfe_stufe_for(sid, task_id) == 1
+
+
+def test_page_follows_default_then_own_setting(app, client):
+    sid, _ = _schueler(standard=1)
+    seite = _seite(client, sid)
+    assert seite.count('class="hilfe"') == 1 and 'Beispiel aus dem Sport' not in seite
+    assert 'Zusätzliche Hilfe: <strong>etwas</strong>' in seite
+    models.update_student_setting(sid, 'hilfe_stufe', 2)
+    assert 'Beispiel aus dem Sport' in _seite(client, sid)
+    models.update_student_setting(sid, 'hilfe_stufe', 0)
+    seite = _seite(client, sid)
+    assert 'class="hilfe"' not in seite and 'Schreibe jedes' not in seite
+
+
+def test_no_note_on_an_aufgabe_without_help(app, client):
+    sid, task_id = _schueler()
+    sub = models.get_subtasks(task_id)[0]
+    with models.db_session() as conn:
+        conn.execute("UPDATE subtask SET beschreibung = '1. Nur Text' WHERE id = ?", (sub['id'],))
+    assert 'Zusätzliche Hilfe' not in _seite(client, sid)
+
+
+def test_settings_form_saves_auto_and_levels(app, client):
+    app.config['WTF_CSRF_ENABLED'] = False
+    sid, _ = _schueler()
+    with client.session_transaction() as sess:
+        sess['student_id'] = sid
+    for wahl, erwartet in (('2', 2), ('0', 0), ('auto', None), ('7', None), ('1', 1), ('kaputt', 1)):
+        client.post('/schueler/einstellungen', data={'hilfe_stufe': wahl})
+        assert models.get_student(sid)['hilfe_stufe'] == erwartet, wahl
+    seite = client.get('/schueler/einstellungen').get_data(as_text=True)
+    assert 'value="1"\n                       checked' in seite or 'value="1" checked' in seite.replace('\n', ' ').replace('  ', ' ')
+
+
+def test_teacher_print_shows_all_student_print_follows_level(app, client, as_admin):
+    sid, task_id = _schueler(standard=0)
+    assert 'Beispiel aus dem Sport' in as_admin.get(f'/admin/thema/{task_id}/drucken').get_data(as_text=True)
+    with client.session_transaction() as sess:
+        sess.pop('admin_id', None)
+        sess['student_id'] = sid
+    assert 'Beispiel aus dem Sport' not in client.get('/schueler/thema/tabellen/drucken').get_data(as_text=True)

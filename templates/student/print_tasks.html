@@ -105,7 +105,7 @@
             {% endif %}
         </div>
         <div class="task-content">
-            {{ sub.beschreibung | markdown(topic_materials) }}
+            {{ sub.beschreibung | markdown(topic_materials, hilfe_stufe) }}
         </div>
         {% if sub.get('materials') %}
         <div class="task-materials">

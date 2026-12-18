@@ -222,7 +222,11 @@
 
             <div class="task-content markdown-content">
                 {% if active_subtask %}
-                {% set aufgabe_html = active_subtask.beschreibung | markdown(topic_materials) %}
+                {% if hilfe_vorhanden %}
+                <p class="hilfe-stand">💡 Zusätzliche Hilfe: <strong>{{ ['keine', 'etwas', 'viel'][hilfe_stufe] }}</strong>
+                    · <a href="{{ url_for('student_settings') }}">ändern</a></p>
+                {% endif %}
+                {% set aufgabe_html = active_subtask.beschreibung | markdown(topic_materials, hilfe_stufe) %}
                 {% if uebung %}
                 {% set uebung_box %}{% include 'student/_uebung_box.html' %}{% endset %}
                 {{ aufgabe_html.replace('<div class="uebung-slot"></div>'|safe, uebung_box) }}

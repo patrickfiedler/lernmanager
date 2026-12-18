@@ -52,6 +52,25 @@
             </label>
         </div>
 
+        <div class="form-group" style="margin-top: 1rem;">
+            <strong>Zusätzliche Hilfe in den Aufgaben</strong>
+            <small class="text-muted d-block" style="margin: 0.5rem 0;">
+                Manche Aufgaben haben Hilfen zu einzelnen Schritten: eine Frage, ein Satzanfang oder ein Beispiel.
+                Möchtest du mehr oder weniger davon sehen? Du kannst das jederzeit ändern.
+            </small>
+            {% for wert, name, text in [
+                ('auto', 'Automatisch', 'Die Aufgabe entscheidet, wie viel Hilfe sinnvoll ist.'),
+                ('0', 'Keine', 'Ich möchte keine zusätzliche Hilfe sehen.'),
+                ('1', 'Etwas', 'Fragen und Satzanfänge helfen mir.'),
+                ('2', 'Viel', 'Ich möchte auch Beispiele sehen.')] %}
+            <label class="checkbox-label" style="margin-top: 0.4rem;">
+                <input type="radio" name="hilfe_stufe" value="{{ wert }}"
+                       {% if (student.hilfe_stufe is none and wert == 'auto') or (student.hilfe_stufe is not none and student.hilfe_stufe|string == wert) %}checked{% endif %}>
+                <span><strong>{{ name }}</strong> <small class="text-muted">{{ text }}</small></span>
+            </label>
+            {% endfor %}
+        </div>
+
         <button type="submit" class="btn btn-primary">Speichern</button>
         <a href="{{ url_for('student_dashboard') }}" class="btn btn-secondary">Abbrechen</a>
     </form>

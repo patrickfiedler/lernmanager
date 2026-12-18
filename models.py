@@ -3856,9 +3856,13 @@ def set_task_hilfe_standard(task_id, stufe):
         conn.execute("UPDATE task SET hilfe_standard = ? WHERE id = ?", (stufe or 0, task_id))
 
 
-def hilfe_stufe_for(student, task):
+def hilfe_stufe_for(student_id, task_id):
     """Help level one student gets in one topic: own setting, else the topic's default."""
-    return hilfe.effektive_stufe(student.get('hilfe_stufe'), task.get('hilfe_standard'))
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT s.hilfe_stufe, t.hilfe_standard FROM student s, task t WHERE s.id = ? AND t.id = ?",
+            (student_id, task_id)).fetchone()
+    return hilfe.effektive_stufe(row['hilfe_stufe'], row['hilfe_standard']) if row else 0
 
 
 def set_task_seilbahn_of(task_id, unit_slug):
