@@ -207,3 +207,67 @@ def test_teacher_print_shows_all_student_print_follows_level(app, client, as_adm
         sess.pop('admin_id', None)
         sess['student_id'] = sid
     assert 'Beispiel aus dem Sport' not in client.get('/schueler/thema/tabellen/drucken').get_data(as_text=True)
+
+
+# ---------- extra practice questions (ab_stufe) ----------
+
+import uebung
+
+F1 = {'type': 'fill_blank', 'text': 'Erste ___ Frage', 'answers': ['A']}
+F2 = {'type': 'fill_blank', 'text': 'Zweite ___ Frage', 'answers': ['B'], 'ab_stufe': 1}
+F3 = {'type': 'short_answer', 'text': 'Dritte Frage zum Schreiben?', 'musterloesung': 'MUSTER', 'ab_stufe': 2}
+
+
+def _mit_uebung(fragen):
+    daten = _unit(name='Tabellen')
+    sub = daten['task']['subtasks'][0]
+    sub['beschreibung'] = '1. Eins\n[uebung]\n2. Zwei'
+    sub['uebung'] = {'questions': fragen}
+    return daten
+
+
+@pytest.mark.parametrize('ab', [0, 3, '1', True, None])
+def test_ab_stufe_must_be_1_or_2(db, ab):
+    with pytest.raises(import_task.ValidationError, match='ab_stufe'):
+        import_task.validate_task_structure(_mit_uebung([F1, dict(F2, ab_stufe=ab)]))
+
+
+def test_one_question_must_be_for_everyone(db):
+    with pytest.raises(import_task.ValidationError, match='ohne .ab_stufe'):
+        import_task.validate_task_structure(_mit_uebung([F2, F3]))
+    import_task.validate_task_structure(_mit_uebung([F1, F2, F3]))
+
+
+def test_moving_a_question_to_another_level_keeps_the_tries():
+    assert uebung.schluessel(F2) == uebung.schluessel(dict(F2, ab_stufe=2))
+
+
+def test_visible_questions_keep_their_number():
+    fragen = [F1, F2, F3]
+    assert [nr for nr, _ in uebung.sichtbar(fragen, 0)] == [0]
+    assert [nr for nr, _ in uebung.sichtbar(fragen, 1)] == [0, 1]
+    assert [nr for nr, _ in uebung.sichtbar(fragen, 2)] == [0, 1, 2]
+    assert uebung.hoechste_stufe(None) == 0
+
+
+def test_page_and_answer_route_agree_on_question_numbers(app, client):
+    app.config['WTF_CSRF_ENABLED'] = False
+    task_id = import_task.import_task(_mit_uebung([F1, F2, F3]))
+    klasse = models.create_klasse('7a')
+    sid = models.create_student('N', 'anna', 'anna', 'pw')
+    models.add_student_to_klasse(sid, klasse)
+    models.assign_task_to_student(sid, klasse, task_id)
+    assert models.export_task_to_dict(task_id)['subtasks'][0]['uebung']['questions'][1]['ab_stufe'] == 1
+    with client.session_transaction() as sess:
+        sess['student_id'] = sid
+    def seite():
+        return client.get('/schueler/thema/tabellen?aufgabe=1').get_data(as_text=True)
+    assert 'Erste' in seite() and 'Zweite' not in seite() and 'Dritte' not in seite()
+    models.update_student_setting(sid, 'hilfe_stufe', 1)
+    assert 'Zweite' in seite() and 'Dritte' not in seite()
+    models.update_student_setting(sid, 'hilfe_stufe', 2)
+    assert 'Dritte' in seite()
+    # question 2 is the writing one at every level it is shown
+    antwort = client.post('/schueler/thema/tabellen/aufgabe/1/uebung',
+                          json={'frage': 2, 'text': 'Eine ausführliche Antwort hier.'})
+    assert antwort.get_json()['musterloesung'] == 'MUSTER'

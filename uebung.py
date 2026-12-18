@@ -14,6 +14,7 @@ import random
 import re
 from hashlib import sha256
 
+import hilfe
 import quiz_grading
 
 MARKE = '[uebung]'
@@ -27,7 +28,7 @@ VERWEIS_AB = 2      # wrong tries until the rueckverweis shows
 VERSUCHE_MAX = 3    # wrong tries until the solution shows
 
 _MARKE_RE = re.compile(r'^\[uebung\][ \t]*$', re.MULTILINE)
-_FRAGE_FELDER = {'type', 'text', 'musterloesung'}
+_FRAGE_FELDER = {'type', 'text', 'musterloesung', 'ab_stufe'}
 
 
 def mit_platzhalter(text):
@@ -57,9 +58,12 @@ def validate(sub, where, quiz_errors):
         if not isinstance(frage, dict):
             errors.append(f"{wo}: muss ein Objekt sein")
             continue
+        ab = frage.get('ab_stufe')
+        if 'ab_stufe' in frage and (type(ab) is not int or ab not in hilfe.STUFEN):
+            errors.append(f"{wo}: 'ab_stufe' muss 1 oder 2 sein")
         typ = frage.get('type', 'multiple_choice')
         if typ in AUTO_TYPEN:
-            errors.extend(quiz_errors({'questions': [frage]}, wo))
+            errors.extend(quiz_errors({'questions': [{k: v for k, v in frage.items() if k != 'ab_stufe'}]}, wo))
             continue
         if typ != 'short_answer':
             errors.append(f"{wo}: type '{typ}' geht in einer Übung nicht")
@@ -70,6 +74,8 @@ def validate(sub, where, quiz_errors):
         unbekannt = set(frage) - _FRAGE_FELDER
         if unbekannt:
             errors.append(f"{wo}: unbekannte Felder {sorted(unbekannt)}")
+    if all(isinstance(f, dict) and 'ab_stufe' in f for f in fragen):
+        errors.append(f"{where}.uebung: mindestens eine Frage ohne 'ab_stufe', sonst ist die Übung auf Stufe 0 leer")
     return errors
 
 
@@ -81,6 +87,17 @@ def json_from_subtask(sub):
 def fragen(uebung_json):
     """The questions of a stored `uebung_json`, [] if there is none."""
     return json.loads(uebung_json)['questions'] if uebung_json else []
+
+
+def sichtbar(fragen, stufe):
+    """[(position in the stored list, question)] this help level sees. The position
+    stays the question's number for the answer route, whatever the level."""
+    return [(nr, f) for nr, f in enumerate(fragen) if f.get('ab_stufe', 0) <= stufe]
+
+
+def hoechste_stufe(uebung_json):
+    """The highest `ab_stufe` of an Aufgabe's questions, 0 if none."""
+    return max((f.get('ab_stufe', 0) for f in fragen(uebung_json)), default=0)
 
 
 def antwort_problem(text, fruehere):
@@ -104,7 +121,8 @@ def schluessel(frage):
     graded types any change of content counts, not only of the text."""
     if frage.get('type') == 'short_answer':
         return frage['text']
-    inhalt = {k: v for k, v in frage.items() if k != 'rueckverweis'}
+    # ab_stufe is not part of what a question is: moving it must not reset the tries.
+    inhalt = {k: v for k, v in frage.items() if k not in ('rueckverweis', 'ab_stufe')}
     digest = sha256(json.dumps(inhalt, sort_keys=True, ensure_ascii=False).encode()).hexdigest()[:16]
     return f"#{digest} {frage['text']}"
 

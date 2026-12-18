@@ -4,7 +4,7 @@
     <strong>✍️ Übe zuerst</strong>
     {% for f in uebung %}
     {% if f.frage %}
-    <div class="uebung-frage" data-frage="{{ loop.index0 }}" data-url="{{ uebung_url }}"
+    <div class="uebung-frage" data-frage="{{ f.nr }}" data-url="{{ uebung_url }}"
          data-question="{{ f.frage|tojson|forceescape }}" data-stand="{{ f.stand|tojson|forceescape }}">
         <p>{{ f.text }}</p>
         <div class="uebung-eingabe"></div>
@@ -14,9 +14,9 @@
         <p class="uebung-loesung" hidden></p>
     </div>
     {% else %}
-    <div class="uebung-frage uebung-text" data-frage="{{ loop.index0 }}" data-url="{{ uebung_url }}">
-        <label for="uebung-{{ loop.index0 }}">{{ f.text }}</label>
-        <textarea id="uebung-{{ loop.index0 }}" rows="3" maxlength="{{ uebung_max }}">{{ f.versionen[-1] if f.versionen else '' }}</textarea>
+    <div class="uebung-frage uebung-text" data-frage="{{ f.nr }}" data-url="{{ uebung_url }}">
+        <label for="uebung-{{ f.nr }}">{{ f.text }}</label>
+        <textarea id="uebung-{{ f.nr }}" rows="3" maxlength="{{ uebung_max }}">{{ f.versionen[-1] if f.versionen else '' }}</textarea>
         <button type="button" class="btn btn-primary btn-sm">{{ 'Verbesserte Antwort speichern' if f.versionen else 'Antwort speichern und vergleichen' }}</button>
         <span class="uebung-meldung" role="status"></span>
         <div class="uebung-muster" {% if not f.versionen %}hidden{% endif %}>

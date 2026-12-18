@@ -6340,12 +6340,13 @@ def student_klasse(slug):
     if sammeln:
         sammeln['position'] = subtasks.index(active) + 1
 
-    uebung_fragen = _uebung_context(student_id, active) if active in subtasks else []
+    hilfe_stufe = models.hilfe_stufe_for(student_id, task['task_id'])
+    uebung_fragen = _uebung_context(student_id, active, hilfe_stufe) if active in subtasks else []
     uebung_url = url_for('student_uebung_antwort', slug=slug, position=subtasks.index(active) + 1) \
         if uebung_fragen else None
 
-    hilfe_stufe = models.hilfe_stufe_for(student_id, task['task_id'])
-    hilfe_vorhanden = bool(active) and hilfe.hoechste_stufe(active.get('beschreibung')) > 0
+    hilfe_vorhanden = bool(active) and max(hilfe.hoechste_stufe(active.get('beschreibung')),
+                                            uebung.hoechste_stufe(active.get('uebung_json'))) > 0
 
     return render_template('student/klasse.html',
                            hilfe_stufe=hilfe_stufe, hilfe_vorhanden=hilfe_vorhanden,
@@ -7096,18 +7097,20 @@ def student_quiz(slug):
 
 # ============ Übung zwischen Schritten ============
 
-def _uebung_context(student_id, subtask):
+def _uebung_context(student_id, subtask, hilfe_stufe=0):
     """The practice questions of an Aufgabe with this student's versions. The
-    model answer is only included once the student has saved one of their own."""
+    model answer is only included once the student has saved one of their own.
+    `nr` is the question's place in the stored list (what the answer route takes),
+    which does not move when a higher help level adds questions."""
     result = []
-    for frage in uebung.fragen(subtask.get('uebung_json')):
+    for nr, frage in uebung.sichtbar(uebung.fragen(subtask.get('uebung_json')), hilfe_stufe):
         if frage.get('type') != 'short_answer':
             stand = uebung.rueckmeldung(frage, models.get_uebung_ergebnisse(
                 student_id, subtask['id'], uebung.schluessel(frage)))
-            result.append({'text': frage['text'], 'frage': uebung.anzeige(frage), 'stand': stand})
+            result.append({'nr': nr, 'text': frage['text'], 'frage': uebung.anzeige(frage), 'stand': stand})
             continue
         versionen = models.get_uebung_antworten(student_id, subtask['id'], frage['text'])
-        result.append({'text': frage['text'], 'versionen': versionen,
+        result.append({'nr': nr, 'text': frage['text'], 'versionen': versionen,
                        'musterloesung': frage['musterloesung'] if versionen else None})
     return result
 
