@@ -322,3 +322,33 @@ def test_teacher_sees_the_students_level_read_only(app, client, as_admin):
     models.update_student_setting(sid, 'hilfe_stufe', 2)
     seite = as_admin.get(f'/admin/schueler/{sid}').get_data(as_text=True)
     assert 'Viel' in seite and 'Automatisch (Wert' not in seite
+
+
+# ---------- layouts around a block must not swallow the next step ----------
+
+@pytest.mark.parametrize('text', [
+    '1. Eins\n   [hilfe 1]\n   Hilfe.\n   [/hilfe]\n   - Unterpunkt\n2. Zwei\n3. Drei\n',
+    '1. Eins\n   - Unterpunkt\n   [hilfe 1]\n   Hilfe.\n   [/hilfe]\n2. Zwei\n3. Drei\n',
+    '1. Eins\n   [hilfe 1]\n   Hilfe.\n   [/hilfe]\n   - Unterpunkt\n\n💡 Tipp: ein Absatz danach\n',
+    '1. Eins\n   - Unterpunkt\n   [hilfe 1]\n   Hilfe.\n   [/hilfe]\n   - Noch einer\n2. Zwei\n',
+])
+def test_steps_are_the_same_at_every_level_whatever_the_layout(text):
+    schritte = [step_keys.step_texts(str(markdown_filter(text, hilfe_stufe=s))) for s in (0, 1, 2)]
+    assert schritte[0] == schritte[1] == schritte[2]
+    assert schritte[0][0] == 'Eins'
+
+
+def test_flush_left_line_under_a_sub_bullet_stays_out_of_it():
+    text = '1. Eins\n   [hilfe 1]\n   Hilfe.\n   [/hilfe]\n   - Unterpunkt\n2. Zwei\n'
+    html = str(markdown_filter(text, hilfe_stufe=1))
+    assert 'Zwei' in html and '<li>Unterpunkt<br' not in html and 'Unterpunkt\n2.' not in html
+
+
+def test_text_without_markers_is_left_alone():
+    text = '1. Eins\n   - Unterpunkt\n2. Zwei\n'
+    assert hilfe.filtern(text, 0) == text
+
+
+def test_code_fence_lines_are_not_touched():
+    text = '1. Eins\n   [hilfe 1]\n   x\n   [/hilfe]\n   ```\n   code\n```\n'
+    assert '\n\n```' not in hilfe.filtern(text, 1).split('ENDEXQ')[-1]

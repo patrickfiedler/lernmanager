@@ -30,6 +30,7 @@ EINRUECKEN_MIN = 3
 
 _AUF_RE = re.compile(r'^([ \t]*)\[hilfe ([12])\][ \t]*$')
 _ZU_RE = re.compile(r'^([ \t]*)\[/hilfe\][ \t]*$')
+_ZAUN_RE = re.compile(r'^\s*(?:```|~~~)')
 _SCHRITT_RE = re.compile(r'^\d{1,9}[.)][ \t]')
 _FELDER_OHNE_HILFE = ('tipps', 'fertig_wenn')
 
@@ -49,7 +50,7 @@ def filtern(text, stufe):
     """
     if not hat_marken(text):
         return text
-    aus, behalten = [], None   # behalten: None = outside a block
+    aus, behalten, im_code = [], None, False   # behalten: None = outside a block
     for zeile in text.split('\n'):
         auf = _AUF_RE.match(zeile)
         zu = _ZU_RE.match(zeile)
@@ -62,6 +63,14 @@ def filtern(text, stufe):
                 aus += ['', zu.group(1) + _ENDE, '']
             behalten = None
         elif behalten is not False:
+            if _ZAUN_RE.match(zeile):
+                im_code = not im_code
+            elif (not im_code and zeile and not zeile[0].isspace() and aus
+                    and aus[-1].strip() and aus[-1][0].isspace()):
+                # A flush-left line right under an indented one (the next step under
+                # a sub-bullet): without a blank line Markdown reads it as part of
+                # that sub-bullet as soon as a block has split the step in chunks.
+                aus.append('')
             aus.append(zeile)
     return '\n'.join(aus)
 
