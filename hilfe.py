@@ -54,7 +54,7 @@ def _abziehen(zeile, tiefe):
     return zeile[min(tiefe, len(zeile) - len(zeile.lstrip())):]
 
 
-def ersatz_anwenden(text, stufe, schluessel=None):
+def ersatz_anwenden(text, stufe, schluessel=None, alle=False):
     """Replace a step by its `[ersatz N]` version (spec § 8).
 
     Shown: the version with the highest N up to `stufe`, not cumulative; level 0
@@ -63,6 +63,10 @@ def ersatz_anwenden(text, stufe, schluessel=None):
     `<span data-step-key>` at the start of the step, which the browser prefers
     over hashing the visible text. The span adds no text, so step_keys does not
     see it.
+
+    `alle` (teacher print): keep the step line and show every version below it
+    as a help box labelled with its level, so nothing is hidden and the step
+    text stays the one the tick key is made from.
     """
     if not hat_ersatz(text):
         return text
@@ -70,6 +74,14 @@ def ersatz_anwenden(text, stufe, schluessel=None):
     aus, schritt, faelle, i = [], None, {}, 0
 
     def abschliessen():
+        if schritt is not None and alle:
+            for n in sorted(faelle):
+                inhalt = faelle[n]
+                aus.append(' ' * EINRUECKEN_MIN + '[hilfe 1]')
+                aus.append(' ' * EINRUECKEN_MIN + f'**Ersatz ab Stufe {n}:** ' + inhalt[0])
+                aus.extend(' ' * EINRUECKEN_MIN + z if z else z for z in inhalt[1:])
+                aus.append(' ' * EINRUECKEN_MIN + '[/hilfe]')
+            return
         if schritt is None or not any(n <= stufe for n in faelle):
             return
         inhalt = faelle[max(n for n in faelle if n <= stufe)]
@@ -104,14 +116,14 @@ def ersatz_anwenden(text, stufe, schluessel=None):
     return '\n'.join(aus)
 
 
-def filtern(text, stufe, schluessel=None):
+def filtern(text, stufe, schluessel=None, ersatz_alle=False):
     """Pick the `[ersatz N]` versions, drop the help blocks above `stufe`, turn
     the others into marker paragraphs.
 
     Blank lines around each marker so Markdown sees a paragraph of its own,
     kept at the marker's indent so it stays inside the list item.
     """
-    text = ersatz_anwenden(text, stufe, schluessel)
+    text = ersatz_anwenden(text, stufe, schluessel, ersatz_alle)
     if not hat_marken(text):
         return text
     aus, behalten, im_code = [], None, False   # behalten: None = outside a block

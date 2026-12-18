@@ -416,3 +416,11 @@ def test_ersatz_import_checks():
 
 def test_hoechste_stufe_counts_ersatz():
     assert hilfe.hoechste_stufe('1. a\n   [ersatz 2]\n   x\n   [/ersatz]\n') == 2
+
+
+def test_teacher_print_shows_step_line_and_every_ersatz():
+    html = str(markdown_filter(ERSATZ, hilfe_stufe=2, ersatz_alle=True))
+    assert 'A20)</code> die Einträge' in html and 'Ersatz ab Stufe 1' in html and 'A___' in html
+    assert 'Ersatz ab Stufe 2' in html and 'letzte Zeile' in html
+    assert 'data-step-key' not in html
+    assert step_keys.step_texts(html) == step_keys.step_texts(str(markdown_filter(ERSATZ, hilfe_stufe=0)))

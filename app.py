@@ -83,13 +83,14 @@ compress = Compress(app)
 # ============ Template Filters ============
 
 @app.template_filter('markdown')
-def markdown_filter(text, materials=None, hilfe_stufe=0):
+def markdown_filter(text, materials=None, hilfe_stufe=0, ersatz_alle=False):
     """Convert markdown text to HTML.
 
     `materials`: the topic's materials, so `![alt](material:<datei>)` can
     resolve. Without them such an image shows as its alt text.
     `hilfe_stufe`: help level of the reader (hilfe.py). 0 = no help blocks, so a
     page that forgets it shows too little rather than too much.
+    `ersatz_alle`: teacher print, step line plus every [ersatz N] version below it.
     """
     if not text:
         return ''
@@ -105,7 +106,7 @@ def markdown_filter(text, materials=None, hilfe_stufe=0):
         # Tick key of a step that an [ersatz N] version replaces: that of the step line.
         return step_keys.step_key(step_keys.step_texts(render('1. ' + zeile))[0])
 
-    text = uebung.mit_platzhalter(hilfe.filtern(normalize_markdown_lists(text), hilfe_stufe, schluessel))
+    text = uebung.mit_platzhalter(hilfe.filtern(normalize_markdown_lists(text), hilfe_stufe, schluessel, ersatz_alle))
     html = hilfe.als_html(render(text))
     return Markup(html)
 
@@ -2751,7 +2752,7 @@ def admin_thema_drucken(task_id):
     for sub in subtasks:
         sub['materials'] = models.get_materials_for_subtask(task_id, sub['id'])
     return render_template('student/print_tasks.html', task=task, subtasks=subtasks, single=False,
-                           hilfe_stufe=max(hilfe.STUFEN),   # teacher: the whole text
+                           hilfe_stufe=max(hilfe.STUFEN), ersatz_alle=True,   # teacher: the whole text
                            topic_materials=models.get_materials(task_id),
                            client_school_ok=_client_in_school_network())
 
