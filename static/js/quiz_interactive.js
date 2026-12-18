@@ -279,19 +279,34 @@
         node.appendChild(el('span', 'qi-text', text));
         node.setAttribute('aria-label', 'Baustein: ' + text);
 
+        var ghost = null, grabX = 0, grabY = 0;
         onPointerDrag(node, {
             locked: function () { return !!wrap.dataset.locked; },
-            start: function () {
-                node.classList.add('qi-dragging');
+            start: function (e) {
+                node.classList.add('qi-dragging');   // dims the original: "it left from here"
                 clearSelection(wrap);
+                var box = node.getBoundingClientRect();
+                grabX = e.clientX - box.left;
+                grabY = e.clientY - box.top;
+                ghost = makeGhost(node, box);
             },
-            move: function (e) { highlightDropTarget(wrap, dropTargetAt(wrap, e)); },
+            move: function (e) {
+                if (ghost) moveGhost(ghost, e.clientX - grabX, e.clientY - grabY);
+                highlightDropTarget(wrap, dropTargetAt(wrap, e));
+            },
             end: function (dragged, e) {
                 node.classList.remove('qi-dragging');
                 highlightDropTarget(wrap, null);
+                var g = ghost;
+                ghost = null;
                 if (!dragged) return;
                 var target = dropTargetAt(wrap, e);
-                if (target) placeChip(node, target, wrap, onChange);
+                if (target) {
+                    if (g) g.remove();
+                    placeChip(node, target, wrap, onChange);
+                } else if (g) {
+                    snapBack(g, node);
+                }
             }
         });
 
@@ -313,6 +328,44 @@
             node.setAttribute('aria-pressed', 'true');
         });
         return node;
+    }
+
+    /* The piece the student sees following the pointer. A clone on <body> with
+     * position: fixed, not the chip itself: no parent's overflow or the split
+     * pane can clip it, and the real chip stays in the DOM (dimmed) so the drop
+     * logic and focus never see a node that has left its place. */
+    function makeGhost(node, box) {
+        var g = node.cloneNode(true);
+        g.removeAttribute('role');
+        g.removeAttribute('tabindex');
+        g.setAttribute('aria-hidden', 'true');
+        g.classList.remove('qi-dragging', 'qi-selected');
+        g.classList.add('qi-ghost');
+        g.style.width = box.width + 'px';
+        moveGhost(g, box.left, box.top);
+        document.body.appendChild(g);
+        return g;
+    }
+
+    function moveGhost(g, left, top) {
+        g.style.left = left + 'px';
+        g.style.top = top + 'px';
+    }
+
+    /* A drop on nothing: slide the ghost back to the chip's place, then remove
+     * it. Reduced-motion users get no slide, only the removal. The timeout is a
+     * backstop: transitionend does not fire if the tab is hidden mid-slide. */
+    function snapBack(g, node) {
+        var reduce = window.matchMedia &&
+            window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        if (reduce) { g.remove(); return; }
+        var box = node.getBoundingClientRect();
+        g.classList.add('qi-ghost-return');
+        moveGhost(g, box.left, box.top);
+        var gone = false;
+        function done() { if (!gone) { gone = true; g.remove(); } }
+        g.addEventListener('transitionend', done);
+        setTimeout(done, 300);
     }
 
     /* Make a plain div behave like a button for anyone not using a pointer.

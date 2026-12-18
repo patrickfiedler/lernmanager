@@ -2896,9 +2896,30 @@ body.split-pane-active .container {
     cursor: grab;
 }
 
+/* While dragging, the real chip stays put and dims; the .qi-ghost clone
+   (made in quiz_interactive.js) is what follows the pointer. */
 .qi-chip.qi-dragging {
     cursor: grabbing;
-    box-shadow: 0 4px 10px rgba(0, 0, 0, 0.12);
+    opacity: 0.4;
+}
+
+.qi-ghost {
+    position: fixed;
+    z-index: 10000;
+    margin: 0;
+    pointer-events: none;   /* never the target of the pointer it follows */
+    cursor: grabbing;
+    border-color: var(--primary);
+    background: #e0f2fe;
+    box-shadow: 0 8px 18px rgba(0, 0, 0, 0.2);
+    transform: scale(1.05);
+}
+
+/* Snap back after a drop on nothing: only left/top animate, so the slide
+   starts exactly where the pointer let go. */
+.qi-ghost-return {
+    transition: left 0.18s ease-out, top 0.18s ease-out, transform 0.18s ease-out;
+    transform: scale(1);
 }
 
 /* The armed state of tap-to-place: tap a chip, then tap its row. */
