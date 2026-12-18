@@ -93,12 +93,20 @@ def markdown_filter(text, materials=None, hilfe_stufe=0):
     """
     if not text:
         return ''
-    text = uebung.mit_platzhalter(hilfe.filtern(normalize_markdown_lists(text), hilfe_stufe))
     extensions = ['nl2br', 'fenced_code', 'tables', 'sane_lists',
                   inline_images.InlineImageExtension(_inline_image_resolver(materials)),
                   key_combos.KeyComboExtension(config.KEY_COMBO_MODIFIERS),
                   file_names.FileNameExtension()]
-    html = hilfe.als_html(md.markdown(text, extensions=extensions, tab_length=3))
+
+    def render(quelle):
+        return md.markdown(quelle, extensions=extensions, tab_length=3)
+
+    def schluessel(zeile):
+        # Tick key of a step that an [ersatz N] version replaces: that of the step line.
+        return step_keys.step_key(step_keys.step_texts(render('1. ' + zeile))[0])
+
+    text = uebung.mit_platzhalter(hilfe.filtern(normalize_markdown_lists(text), hilfe_stufe, schluessel))
+    html = hilfe.als_html(render(text))
     return Markup(html)
 
 

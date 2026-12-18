@@ -1176,7 +1176,10 @@ wireGateCard('inline-gate');
     }
 
     steps.forEach(li => {
-        li.dataset.stepKey = hash(stepText(li));
+        // A step an [ersatz N] version replaced keeps the key of its step line
+        // (server: hilfe.ersatz_anwenden), so ticks survive a change of help level.
+        const own = li.querySelector('span[data-step-key]');
+        li.dataset.stepKey = (own && own.closest('li') === li) ? own.dataset.stepKey : hash(stepText(li));
         li.classList.add('step-item');
         li.setAttribute('role', 'checkbox');
         li.setAttribute('tabindex', '0');

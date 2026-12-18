@@ -30,6 +30,9 @@ EINRUECKEN_MIN = 3
 
 _AUF_RE = re.compile(r'^([ \t]*)\[hilfe ([12])\][ \t]*$')
 _ZU_RE = re.compile(r'^([ \t]*)\[/hilfe\][ \t]*$')
+_ERSATZ_AUF_RE = re.compile(r'^([ \t]*)\[ersatz ([12])\][ \t]*$')
+_ERSATZ_ZU_RE = re.compile(r'^([ \t]*)\[/ersatz\][ \t]*$')
+_NUMMER_RE = re.compile(r'^(\d{1,9}[.)][ \t]+)(.*)$')
 _ZAUN_RE = re.compile(r'^\s*(?:```|~~~)')
 _SCHRITT_RE = re.compile(r'^\d{1,9}[.)][ \t]')
 _FELDER_OHNE_HILFE = ('tipps', 'fertig_wenn')
@@ -42,12 +45,73 @@ def hat_marken(text):
     return bool(text) and any(_AUF_RE.match(z) or _ZU_RE.match(z) for z in text.split('\n'))
 
 
-def filtern(text, stufe):
-    """Drop the blocks above `stufe`, turn the others into marker paragraphs.
+def hat_ersatz(text):
+    return bool(text) and any(_ERSATZ_AUF_RE.match(z) for z in text.split('\n'))
+
+
+def _abziehen(zeile, tiefe):
+    """`zeile` without up to `tiefe` leading blanks."""
+    return zeile[min(tiefe, len(zeile) - len(zeile.lstrip())):]
+
+
+def ersatz_anwenden(text, stufe, schluessel=None):
+    """Replace a step by its `[ersatz N]` version (spec § 8).
+
+    Shown: the version with the highest N up to `stufe`, not cumulative; level 0
+    and levels without a version keep the step line. The tick key stays the one
+    of the step line: `schluessel(zeile)` gives it and goes into an empty
+    `<span data-step-key>` at the start of the step, which the browser prefers
+    over hashing the visible text. The span adds no text, so step_keys does not
+    see it.
+    """
+    if not hat_ersatz(text):
+        return text
+    zeilen = text.split('\n')
+    aus, schritt, faelle, i = [], None, {}, 0
+
+    def abschliessen():
+        if schritt is None or not any(n <= stufe for n in faelle):
+            return
+        inhalt = faelle[max(n for n in faelle if n <= stufe)]
+        nummer, grund = _NUMMER_RE.match(aus[schritt]).groups()
+        key = schluessel(grund) if schluessel else None
+        marke = f'<span data-step-key="{key}"></span>' if key else ''
+        aus[schritt] = nummer + marke + inhalt[0]
+        aus.extend(' ' * EINRUECKEN_MIN + z if z else z for z in inhalt[1:])
+
+    while i < len(zeilen):
+        zeile = zeilen[i]
+        auf = _ERSATZ_AUF_RE.match(zeile)
+        if auf and schritt is not None:
+            tiefe = len(auf.group(1).expandtabs(EINRUECKEN_MIN))
+            j = i + 1
+            while j < len(zeilen) and not _ERSATZ_ZU_RE.match(zeilen[j]):
+                j += 1
+            inhalt = [_abziehen(z, tiefe) for z in zeilen[i + 1:j]]
+            while inhalt and not inhalt[0].strip():
+                inhalt.pop(0)
+            while inhalt and not inhalt[-1].strip():
+                inhalt.pop()
+            faelle[int(auf.group(2))] = inhalt or ['']
+            i = j + 1
+            continue
+        abschliessen()
+        faelle = {}
+        aus.append(zeile)
+        schritt = len(aus) - 1 if _NUMMER_RE.match(zeile) and not zeile[:1].isspace() else None
+        i += 1
+    abschliessen()
+    return '\n'.join(aus)
+
+
+def filtern(text, stufe, schluessel=None):
+    """Pick the `[ersatz N]` versions, drop the help blocks above `stufe`, turn
+    the others into marker paragraphs.
 
     Blank lines around each marker so Markdown sees a paragraph of its own,
     kept at the marker's indent so it stays inside the list item.
     """
+    text = ersatz_anwenden(text, stufe, schluessel)
     if not hat_marken(text):
         return text
     aus, behalten, im_code = [], None, False   # behalten: None = outside a block
@@ -86,7 +150,8 @@ def als_html(html):
 
 def hoechste_stufe(text):
     """The highest level a text has a block for, 0 if none."""
-    stufen = [int(m.group(2)) for z in (text or '').split('\n') if (m := _AUF_RE.match(z))]
+    stufen = [int(m.group(2)) for z in (text or '').split('\n')
+              if (m := _AUF_RE.match(z) or _ERSATZ_AUF_RE.match(z))]
     return max(stufen, default=0)
 
 
@@ -101,7 +166,10 @@ def validate(sub, where):
     for feld in _FELDER_OHNE_HILFE:
         if hat_marken(sub.get(feld)):
             errors.append(f"{where}: {MARKE} gibt es nur in 'beschreibung', nicht in '{feld}'")
+        if hat_ersatz(sub.get(feld)) or any(_ERSATZ_ZU_RE.match(z) for z in (sub.get(feld) or '').split('\n')):
+            errors.append(f"{where}: [ersatz N] gibt es nur in 'beschreibung', nicht in '{feld}'")
     text = sub.get('beschreibung') or ''
+    errors.extend(_validate_ersatz(text, where))
     if not hat_marken(text):
         return errors
     schritt = None       # number of the current numbered step, None = outside a list
@@ -140,4 +208,54 @@ def validate(sub, where):
             schritt, stufe_im_schritt = None, 0
     if offen:
         errors.append(f"{where} Zeile {offen[1]}: Hilfe-Block nicht geschlossen ([/hilfe] fehlt)")
+    return errors
+
+
+def _validate_ersatz(text, where):
+    """Import errors for the `[ersatz N]` blocks of one Aufgabe text."""
+    errors = []
+    unter = False       # the previous line is the step line or the end of one of its Ersatz blocks
+    gesehen = set()
+    offen = None        # (level, line number) of the open block
+    inhalt = False
+    im_hilfe = False
+    for nr, zeile in enumerate(text.split('\n'), 1):
+        wo = f"{where} Zeile {nr}"
+        auf, zu = _ERSATZ_AUF_RE.match(zeile), _ERSATZ_ZU_RE.match(zeile)
+        if auf:
+            stufe = int(auf.group(2))
+            if offen:
+                errors.append(f"{wo}: [ersatz N] innerhalb eines Ersatz-Blocks (verschachtelt oder [/ersatz] vergessen)")
+                continue
+            if im_hilfe:
+                errors.append(f"{wo}: Ersatz gehört nicht in einen Hilfe-Block")
+            elif not unter:
+                errors.append(f"{wo}: [ersatz N] muss direkt unter der Schrittzeile stehen, vor [hilfe]-Blöcken und Unterpunkten")
+            if len(auf.group(1).expandtabs(EINRUECKEN_MIN)) < EINRUECKEN_MIN:
+                errors.append(f"{wo}: Marker mindestens {EINRUECKEN_MIN} Leerzeichen einrücken, sonst endet der Schritt vor dem Block")
+            if stufe in gesehen:
+                errors.append(f"{wo}: zwei Ersätze der Stufe {stufe} im selben Schritt")
+            gesehen.add(stufe)
+            offen, inhalt = (stufe, nr), False
+        elif zu:
+            if not offen:
+                errors.append(f"{wo}: [/ersatz] ohne öffnenden Marker")
+            elif not inhalt:
+                errors.append(f"{wo}: Ersatz-Block ist leer")
+            offen = None
+        elif offen:
+            inhalt = inhalt or bool(zeile.strip())
+            if _AUF_RE.match(zeile):
+                errors.append(f"{wo}: [hilfe N] gehört nicht in einen Ersatz-Block, sondern darunter")
+        else:
+            if _AUF_RE.match(zeile):
+                im_hilfe = True
+            elif _ZU_RE.match(zeile):
+                im_hilfe = False
+            if _SCHRITT_RE.match(zeile):
+                unter, gesehen = True, set()
+            else:
+                unter = False
+    if offen:
+        errors.append(f"{where} Zeile {offen[1]}: Ersatz-Block nicht geschlossen ([/ersatz] fehlt)")
     return errors

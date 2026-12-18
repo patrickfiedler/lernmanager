@@ -352,3 +352,67 @@ def test_text_without_markers_is_left_alone():
 def test_code_fence_lines_are_not_touched():
     text = '1. Eins\n   [hilfe 1]\n   x\n   [/hilfe]\n   ```\n   code\n```\n'
     assert '\n\n```' not in hilfe.filtern(text, 1).split('ENDEXQ')[-1]
+
+
+# ---------- [ersatz N]: replacing versions, key of the step line (spec § 8) ----------
+
+ERSATZ = (
+    '1. Eins\n'
+    '2. Zähle mit `=ANZAHL(A2:A20)` die Einträge.\n'
+    '   [ersatz 1]\n'
+    '   Zähle mit `=ANZAHL(A2:A___)` die Einträge.\n'
+    '   [/ersatz]\n'
+    '   [ersatz 2]\n'
+    '   Zähle mit `=ANZAHL(A2:A20)`.\n   Tipp: A20 ist die letzte Zeile.\n'
+    '   [/ersatz]\n'
+    '   [hilfe 1]\n'
+    '   Hilfe.\n'
+    '   [/hilfe]\n'
+    '3. Drei\n'
+)
+
+
+def test_ersatz_shows_the_highest_version_up_to_the_level():
+    assert 'A20)</code> die Einträge' in str(markdown_filter(ERSATZ, hilfe_stufe=0))
+    assert 'A___' in str(markdown_filter(ERSATZ, hilfe_stufe=1))
+    html = str(markdown_filter(ERSATZ, hilfe_stufe=2))
+    assert 'A___' not in html and 'letzte Zeile' in html
+    assert '[ersatz' not in html and '[/ersatz' not in html
+
+
+def test_ersatz_keeps_the_tick_key_of_the_step_line():
+    import re
+    basis = step_keys.step_texts(str(markdown_filter(ERSATZ, hilfe_stufe=0)))
+    erwartet = step_keys.step_key(basis[1])
+    for stufe in (1, 2):
+        html = str(markdown_filter(ERSATZ, hilfe_stufe=stufe))
+        assert re.findall(r'data-step-key="(\w+)"', html) == [erwartet]
+        # the span adds no text: the other steps and their count stay as at level 0
+        assert len(step_keys.step_texts(html)) == 3
+    assert 'data-step-key' not in str(markdown_filter(ERSATZ, hilfe_stufe=0))
+
+
+def test_ersatz_leaves_other_steps_and_hilfe_working():
+    html = str(markdown_filter(ERSATZ, hilfe_stufe=1))
+    assert 'Hilfe.' in html and '<p>Drei</p>' in html
+
+
+def test_ersatz_import_checks():
+    def fehler(text):
+        return hilfe.validate({'beschreibung': text}, 'A')
+    assert fehler(ERSATZ) == []
+    assert any('direkt unter' in f for f in fehler('1. Eins\n\n   [ersatz 1]\n   x\n   [/ersatz]\n'))
+    assert any('direkt unter' in f for f in fehler('1. Eins\n   [hilfe 1]\n   h\n   [/hilfe]\n   [ersatz 1]\n   x\n   [/ersatz]\n'))
+    assert any('leer' in f for f in fehler('1. Eins\n   [ersatz 1]\n   [/ersatz]\n'))
+    assert any('nicht geschlossen' in f for f in fehler('1. Eins\n   [ersatz 1]\n   x\n'))
+    assert any('ohne öffnenden' in f for f in fehler('1. Eins\n   x\n   [/ersatz]\n'))
+    assert any('zwei Ersätze' in f for f in fehler('1. Eins\n   [ersatz 1]\n   x\n   [/ersatz]\n   [ersatz 1]\n   y\n   [/ersatz]\n'))
+    assert any('einrücken' in f for f in fehler('1. Eins\n[ersatz 1]\nx\n[/ersatz]\n'))
+    assert any('verschachtelt' in f for f in fehler('1. Eins\n   [ersatz 1]\n   [ersatz 2]\n   x\n   [/ersatz]\n   [/ersatz]\n'))
+    assert any('Hilfe-Block' in f for f in fehler('1. Eins\n   [hilfe 1]\n   [ersatz 1]\n   x\n   [/ersatz]\n   [/hilfe]\n'))
+    assert any('nicht in einen Ersatz' in f for f in fehler('1. Eins\n   [ersatz 1]\n   [hilfe 1]\n   x\n   [/hilfe]\n   [/ersatz]\n'))
+    assert any("'tipps'" in f for f in hilfe.validate({'beschreibung': '1. a', 'tipps': '1. a\n   [ersatz 1]\n   x\n   [/ersatz]'}, 'A'))
+
+
+def test_hoechste_stufe_counts_ersatz():
+    assert hilfe.hoechste_stufe('1. a\n   [ersatz 2]\n   x\n   [/ersatz]\n') == 2
