@@ -22,6 +22,7 @@ import artifact_checker
 import config
 import inline_images
 import models
+import hilfe
 import uebung
 import vorlesen
 from utils import (allowed_file, material_filename, material_pfad, is_reserved_material_folder,
@@ -487,6 +488,9 @@ def validate_task_structure(data, warnings=None):
     if task.get('connections'):
         errors.extend(_validate_connections(task['connections'], warnings=warnings))
     _validate_seilbahn_of(task, errors, warnings)
+    if 'hilfe_standard' in task and (type(task['hilfe_standard']) is not int
+                                     or task['hilfe_standard'] not in (0, 1, 2)):
+        errors.append("Invalid hilfe_standard. Must be 0, 1 or 2")
 
     # Validate subtasks
     VALID_PATHS = ('wanderweg', 'bergweg', 'gipfeltour', 'seilbahn')
@@ -601,6 +605,7 @@ def validate_task_structure(data, warnings=None):
     for i, st in enumerate(task.get('subtasks') or [], 1):
         if isinstance(st, dict):
             errors.extend(uebung.validate(st, f"Subtask {i}", _validate_quiz))
+            errors.extend(hilfe.validate(st, f"Subtask {i}"))
 
     # Validate topic-level quiz
     if 'quiz' in task and task['quiz']:
@@ -946,6 +951,7 @@ def import_task(task_data, dry_run=False, warnings=None):
     _create_materials(task_id, task.get('materials', []), subtask_id_by_position)
     models.set_task_material_variants(task_id, task.get('material_variants') or [])
     models.set_task_seilbahn_of(task_id, task.get('seilbahn_of'))
+    models.set_task_hilfe_standard(task_id, task.get('hilfe_standard'))
 
     models.mark_task_imported(task_id)
     return task_id
@@ -1094,6 +1100,7 @@ def overwrite_task_from_import(existing_task_id, task_data, reset_progress=False
     # one against the new sets on the next opening.
     models.set_task_material_variants(existing_task_id, task.get('material_variants') or [])
     models.set_task_seilbahn_of(existing_task_id, task.get('seilbahn_of'))
+    models.set_task_hilfe_standard(existing_task_id, task.get('hilfe_standard'))
     if removed_files and warnings is not None:
         warnings.append(
             f"{len(removed_files)} nicht mehr verwendete Datei(en) gelöscht: "

@@ -102,3 +102,48 @@ def test_each_step_starts_again_at_level_one():
 def test_markers_only_in_the_description():
     sub = {'beschreibung': '1. x', 'tipps': '[hilfe 1]\nx\n[/hilfe]'}
     assert any("nicht in 'tipps'" in f for f in hilfe.validate(sub, 'A'))
+
+
+# ---------- import, export, student setting ----------
+
+import import_task
+import models
+
+
+def _unit(**task):
+    sub = {'beschreibung': TEXT, 'reihenfolge': 1, 'path': 'wanderweg'}
+    daten = {'name': 'Tabellen', 'beschreibung': 'x', 'lernziel': '', 'fach': 'MBI', 'stufe': '7',
+             'kategorie': 'pflicht', 'subtasks': [sub]}
+    daten.update(task)
+    return {'task': daten}
+
+
+@pytest.mark.parametrize('wert', [3, -1, '1', True, 1.5])
+def test_hilfe_standard_must_be_0_1_or_2(db, wert):
+    with pytest.raises(import_task.ValidationError, match='hilfe_standard'):
+        import_task.validate_task_structure(_unit(hilfe_standard=wert))
+
+
+def test_help_block_errors_stop_the_import(db):
+    schlecht = _unit()
+    schlecht['task']['subtasks'][0]['beschreibung'] = '1. Schritt\n   [hilfe 1]\n   offen\n'
+    with pytest.raises(import_task.ValidationError, match='nicht geschlossen'):
+        import_task.validate_task_structure(schlecht)
+
+
+def test_default_level_round_trip_and_reimport(db):
+    import_task.validate_task_structure(_unit(hilfe_standard=2))
+    task_id = import_task.import_task(_unit(hilfe_standard=2))
+    assert models.get_task(task_id)['hilfe_standard'] == 2
+    assert models.export_task_to_dict(task_id)['hilfe_standard'] == 2
+    # without the field: 0, and the export does not carry it
+    other = import_task.import_task(_unit(name='Andere'))
+    assert models.get_task(other)['hilfe_standard'] == 0
+    assert 'hilfe_standard' not in models.export_task_to_dict(other)
+
+
+def test_effective_level_of_a_student(db):
+    task = {'hilfe_standard': 1}
+    assert models.hilfe_stufe_for({'hilfe_stufe': None}, task) == 1
+    assert models.hilfe_stufe_for({'hilfe_stufe': 0}, task) == 0
+    assert models.hilfe_stufe_for({'hilfe_stufe': 2}, {'hilfe_standard': 0}) == 2

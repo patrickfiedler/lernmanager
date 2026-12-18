@@ -14,6 +14,7 @@ import urllib.request
 import urllib.error
 from werkzeug.security import generate_password_hash, check_password_hash
 import config
+import hilfe
 import uebung
 from utils import material_filename, stored_files, galerie_bilder
 
@@ -202,6 +203,7 @@ def init_db():
                 demo_practice INTEGER NOT NULL DEFAULT 0,  -- demo account: practice pool without gates (migrate_067)
                 preview_of_admin INTEGER DEFAULT NULL,  -- sandbox student of this admin/teacher (migrate_069)
                 vorlesen INTEGER NOT NULL DEFAULT 0,  -- teacher switch: read-aloud buttons (migrate_102)
+                hilfe_stufe INTEGER,  -- own help level 0-2; NULL = automatic: the topic's hilfe_standard (migrate_103)
                 netzwerk_id TEXT  -- surname.firstname school network ID, matches scan-folders' folder names (grading-service-deployment.md §Phase 2)
             );
             CREATE UNIQUE INDEX IF NOT EXISTS idx_student_netzwerk_id ON student(netzwerk_id) WHERE netzwerk_id IS NOT NULL;
@@ -251,6 +253,7 @@ def init_db():
                 connections_json TEXT,  -- JSON: {building_on: [...], arriving_at: [...]} (Clayden-style unit connections)
                 material_variants_json TEXT,  -- migrate_063: [{key, assignment, sets: [[datei, ...], ...]}], see assign_material_variants()
                 seilbahn_of TEXT,  -- migrate_064: unit_slug of the regular topic this one is the Seilbahn twin of
+                hilfe_standard INTEGER NOT NULL DEFAULT 0,  -- default help level 0-2 of the unit (migrate_103)
                 imported_at TEXT  -- migrate_097: last JSON/ZIP import (new or overwrite); NULL = never imported
             );
 
@@ -845,6 +848,22 @@ def init_db():
             );
             CREATE INDEX IF NOT EXISTS idx_uebung_antwort_student_subtask
                 ON uebung_antwort(student_id, subtask_id);
+
+            -- migrate_103: which help level a student was shown in an Aufgabe (one row per change)
+            CREATE TABLE IF NOT EXISTS hilfe_anzeige (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                student_id INTEGER NOT NULL,
+                subtask_id INTEGER NOT NULL,
+                eingestellt INTEGER,  -- the student's own setting, NULL = automatic
+                standard INTEGER NOT NULL,  -- the topic's hilfe_standard at that time
+                wirksam INTEGER NOT NULL,  -- what the page used
+                hoechste INTEGER NOT NULL,  -- highest level the Aufgabe has help for
+                zeit TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                FOREIGN KEY (student_id) REFERENCES student(id) ON DELETE CASCADE,
+                FOREIGN KEY (subtask_id) REFERENCES subtask(id) ON DELETE CASCADE
+            );
+            CREATE INDEX IF NOT EXISTS idx_hilfe_anzeige_student_subtask
+                ON hilfe_anzeige(student_id, subtask_id, id);
 
             -- migrate_093: one upload sent to the grading service in feedback mode
             CREATE TABLE IF NOT EXISTS artifact_feedback_job (
@@ -1990,6 +2009,7 @@ def _delete_student_rows(conn, student_id):
     conn.execute("DELETE FROM sammel_zeile WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM sammel_zeile_log WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM uebung_antwort WHERE student_id = ?", (student_id,))
+    conn.execute("DELETE FROM hilfe_anzeige WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM grading_result WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM grading_audit WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM student WHERE id = ?", (student_id,))
@@ -3050,6 +3070,8 @@ def export_task_to_dict(task_id):
             data['material_variants'] = get_material_variants(task)
         if task.get('seilbahn_of'):
             data['seilbahn_of'] = task['seilbahn_of']
+        if task.get('hilfe_standard'):
+            data['hilfe_standard'] = task['hilfe_standard']
         return data
           
         
@@ -3826,6 +3848,17 @@ def create_material(task_id, typ, pfad, beschreibung='', attribution=None, schoo
 # material; the combination only says which ones they work on in depth.
 
 VARIANT_PLACEHOLDER_RE = re.compile(r'\{([a-z_][a-z0-9_]*)\.(\d+)\}')
+
+
+def set_task_hilfe_standard(task_id, stufe):
+    """The unit's default help level 0-2 (hilfe.py). Import has validated it."""
+    with db_session() as conn:
+        conn.execute("UPDATE task SET hilfe_standard = ? WHERE id = ?", (stufe or 0, task_id))
+
+
+def hilfe_stufe_for(student, task):
+    """Help level one student gets in one topic: own setting, else the topic's default."""
+    return hilfe.effektive_stufe(student.get('hilfe_stufe'), task.get('hilfe_standard'))
 
 
 def set_task_seilbahn_of(task_id, unit_slug):
