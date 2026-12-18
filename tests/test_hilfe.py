@@ -313,3 +313,12 @@ def test_deleting_a_student_deletes_the_log(app, client):
     assert _log(sid)
     models.delete_student(sid)
     assert _log(sid) == []
+
+
+def test_teacher_sees_the_students_level_read_only(app, client, as_admin):
+    sid, _ = _schueler()
+    seite = as_admin.get(f'/admin/schueler/{sid}').get_data(as_text=True)
+    assert 'Zusätzliche Hilfe' in seite and 'Automatisch (Wert des jeweiligen Themas)' in seite
+    models.update_student_setting(sid, 'hilfe_stufe', 2)
+    seite = as_admin.get(f'/admin/schueler/{sid}').get_data(as_text=True)
+    assert 'Viel' in seite and 'Automatisch (Wert' not in seite

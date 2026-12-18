@@ -90,6 +90,15 @@
         </form>
     </div>
 
+    <div class="card">
+        <div class="card-header">💡 Zusätzliche Hilfe</div>
+        <p style="margin: 0;">
+            {% if student.hilfe_stufe is none %}Automatisch (Wert des jeweiligen Themas)
+            {% else %}{{ ['Keine', 'Etwas', 'Viel'][student.hilfe_stufe] }}{% endif %}
+        </p>
+        <p class="text-muted" style="font-size: 0.9em; margin: 0.25rem 0 0;">Stellt der Schüler selbst ein. Hat keinen Einfluss auf Noten oder Pflicht.</p>
+    </div>
+
     <!-- Student preview: read-only look at the student pages -->
     {% if can_preview %}
     <div class="card">
