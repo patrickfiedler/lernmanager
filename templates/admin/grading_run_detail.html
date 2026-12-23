@@ -217,6 +217,8 @@
                         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <button type="submit" class="btn btn-sm btn-secondary">Verwerfen</button>
                     </form>
+                    {% elif r.status == 'active' and r.student_id %}
+                    <a href="{{ url_for('admin_grading_result_review', result_id=r.id, klasse=klasse_filter) }}" class="btn btn-sm btn-secondary">Ansehen</a>
                     {% endif %}
                 </td>
             </tr>

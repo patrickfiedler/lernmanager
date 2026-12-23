@@ -36,3 +36,15 @@ def test_only_no_reuse_leaves_the_server(db):
     assert "no_reuse" not in students["job-audit.bert"]
     sent = json.dumps(students)
     assert "GEHEIM" not in sent and "outside_knowledge" not in sent
+
+
+def test_released_result_stays_reachable_and_takes_a_reason(app, as_admin):
+    run_id, _, ids = _run()
+    models.release_grading_result(ids["Anna"], _admin())
+    link = f'href="/admin/grading-result/{ids["Anna"]}/review"'
+    assert link in as_admin.get(f"/admin/grading-run/{run_id}").get_data(as_text=True)
+    app.config["WTF_CSRF_ENABLED"] = False
+    as_admin.post(f"/admin/grading-result/{ids['Anna']}/review", data={
+        "action": "save", "teacher_score_0": "0", "review_note": "", "deviation_reason": "outside_knowledge"})
+    result = models.get_grading_result(ids["Anna"])
+    assert (result["status"], result["deviation_reason"]) == ("active", "outside_knowledge")
