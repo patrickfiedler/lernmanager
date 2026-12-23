@@ -938,6 +938,19 @@ def init_db():
             -- ============ Grading Service (grading-with-llm Phase 2) ============
             -- One row per imported batch from the grading service (spec §7/§10 Phase 2).
             -- Klasse/task-level summary; per-student outcomes live in grading_result.
+            -- migrate_107: files of two students that descend from each other. Not per
+            -- run: a later upload can link to an earlier one. Teachers only.
+            CREATE TABLE IF NOT EXISTS grading_copy_link (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                job_id TEXT NOT NULL,
+                login TEXT NOT NULL,
+                other_job_id TEXT NOT NULL,
+                other_login TEXT NOT NULL,
+                data_json TEXT NOT NULL,  -- the service's link object
+                UNIQUE (job_id, login, other_job_id, other_login)
+            );
+            CREATE INDEX IF NOT EXISTS idx_grading_copy_link_other ON grading_copy_link(other_job_id, other_login);
+
             -- migrate_106: settled quiz verdicts, checked before any model call
             CREATE TABLE IF NOT EXISTS quiz_verdict (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -968,6 +981,7 @@ def init_db():
                 textbausteine_json TEXT,
                 name TEXT,
                 collection_json TEXT,
+                copy_status TEXT,  -- migrate_107: ok / no_templates / failed, NULL = not sent
                 UNIQUE(job_id),
                 FOREIGN KEY (klasse_id) REFERENCES klasse(id),
                 FOREIGN KEY (task_id) REFERENCES task(id)
@@ -1009,6 +1023,7 @@ def init_db():
                 released_by INTEGER,
                 review_note TEXT,  -- migrate_104: teacher only, never to students
                 deviation_reason TEXT,  -- migrate_104: model_error/outside_knowledge/other
+                template_status TEXT,  -- migrate_107: unchanged/unrecognised/not_used, teacher only
                 superseded_by_id INTEGER,
                 klasse_id INTEGER,  -- set by hand, overrides the visibility rule (migrate_073)
                 document_json TEXT,  -- graded document: download + preview pages (migrate_074)
@@ -2027,6 +2042,11 @@ def _delete_student_rows(conn, student_id):
     conn.execute("DELETE FROM sammel_zeile_log WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM uebung_antwort WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM hilfe_anzeige WHERE student_id = ?", (student_id,))
+    for row in conn.execute("SELECT run.job_id, gres.netzwerk_id FROM grading_result gres "
+                            "JOIN grading_run run ON run.id = gres.grading_run_id "
+                            "WHERE gres.student_id = ?", (student_id,)).fetchall():
+        conn.execute("DELETE FROM grading_copy_link WHERE (job_id = ? AND login = ?) "
+                     "OR (other_job_id = ? AND other_login = ?)", tuple(row) * 2)
     conn.execute("DELETE FROM grading_result WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM grading_audit WHERE student_id = ?", (student_id,))
     conn.execute("DELETE FROM student WHERE id = ?", (student_id,))
@@ -2571,6 +2591,8 @@ def delete_task(task_id):
         # Grading runs reference the topic's rubric, so they are meaningless
         # (and unreachable in /admin/grading/runs) once the topic is gone.
         # grading_result first -- it also FKs grading_run.
+        for row in conn.execute("SELECT job_id FROM grading_run WHERE task_id = ?", (task_id,)).fetchall():
+            _delete_copy_links_of_job(conn, row['job_id'])
         conn.execute("DELETE FROM grading_result WHERE task_id = ?", (task_id,))
         conn.execute("DELETE FROM grading_run WHERE task_id = ?", (task_id,))
 
@@ -9446,8 +9468,60 @@ def regenerate_grading_reports(run_id):
     return True, message
 
 
+TEMPLATE_NOTES = {
+    'unchanged': 'Nur unveränderte Vorlage',
+    'unrecognised': 'Vorlage nicht erkannt, bitte öffnen',
+    'not_used': 'Eigene Datei statt Vorlage',
+}
+
+
+def save_copy_check(run_id, job_id, copy_check):
+    """Store the service's copy_check of one job. Repeating it changes nothing."""
+    if not isinstance(copy_check, dict):
+        return
+    links = [link for link in copy_check.get('links') or []
+             if isinstance(link, dict) and link.get('login') and link.get('other_login')
+             and link.get('other_job_id')]
+    with db_session() as conn:
+        conn.execute("UPDATE grading_run SET copy_status = ? WHERE id = ?",
+                     (copy_check.get('status'), run_id))
+        conn.executemany(
+            "INSERT OR REPLACE INTO grading_copy_link (job_id, login, other_job_id, other_login, data_json) "
+            "VALUES (?, ?, ?, ?, ?)",
+            [(job_id, link['login'], link['other_job_id'], link['other_login'], json.dumps(link))
+             for link in links])
+
+
+def copy_links_for(job_id, login):
+    """Links of one result, from either side: {'link', 'other_job_id', 'other_login'}."""
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT * FROM grading_copy_link WHERE (job_id = ? AND login = ?) "
+            "OR (other_job_id = ? AND other_login = ?) ORDER BY id", (job_id, login, job_id, login)).fetchall()
+    out = []
+    for row in rows:
+        own = (row['job_id'], row['login']) == (job_id, login)
+        out.append({'link': json.loads(row['data_json']),
+                    'other_job_id': row['other_job_id'] if own else row['job_id'],
+                    'other_login': row['other_login'] if own else row['login']})
+    return out
+
+
+def find_grading_result_by_login(job_id, login):
+    """The result of a netzwerk_id in a job's run, or None."""
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT gres.id FROM grading_result gres JOIN grading_run run ON run.id = gres.grading_run_id "
+            "WHERE run.job_id = ? AND gres.netzwerk_id = ? ORDER BY gres.id DESC", (job_id, login)).fetchone()
+    return get_grading_result(row['id']) if row else None
+
+
+def _delete_copy_links_of_job(conn, job_id):
+    conn.execute("DELETE FROM grading_copy_link WHERE job_id = ? OR other_job_id = ?", (job_id, job_id))
+
+
 def import_grading_callback(job_id, provider, model, graded_at, students, rubric=None,
-                            textbausteine=None, scan_log=None):
+                            textbausteine=None, scan_log=None, copy_check=None):
     """
     Import the grading service's POST /internal/grading/results payload
     (worker.fire_callback's shape) into grading_result rows under the
@@ -9507,6 +9581,8 @@ def import_grading_callback(job_id, provider, model, graded_at, students, rubric
     # time because that is the first point where a netzwerk_id names a student.
     rubric_task_ids = get_tasks_by_grading_keyword(run['rubric']) if run['rubric'] else []
 
+    save_copy_check(run['id'], job_id, copy_check)
+
     flagged_count = 0
     zero_score_count = 0
     imported = 0
@@ -9533,10 +9609,11 @@ def import_grading_callback(job_id, provider, model, graded_at, students, rubric
             confidence=s.get('confidence'), error=s.get('error'),
             document_file=s.get('document_file'), media=media,
             media_skipped=s.get('media_skipped'), document_text=s.get('document_text'),
-            document=document,
+            document=document, template_status=s.get('template_status'),
         )
         imported += 1
-        if find_reviewed_identical_result(student_id, result_task_id, run['id'], document):
+        # A new link is news even for an unchanged file: leave that one open.
+        if not copy_links_for(job_id, netzwerk_id) and find_reviewed_identical_result(student_id, result_task_id, run['id'], document):
             with grading_audit(None, 'unchanged', [result_id]):
                 discard_grading_result(result_id)
 
@@ -9602,7 +9679,8 @@ def unchanged_result_ids(run_id):
 def create_grading_result(grading_run_id, task_id, student_id, netzwerk_id, criteria,
                            llm_total_score=None, llm_max_score=None, flagged=False,
                            confidence=None, error=None, document_file=None,
-                           media=None, media_skipped=None, document_text=None, document=None):
+                           media=None, media_skipped=None, document_text=None, document=None,
+                           template_status=None):
     """
     Create one grading_result row (status='imported'). `criteria` is the list
     of per-criterion dicts from students/*.json, reshaped into the review-UI
@@ -9641,12 +9719,13 @@ def create_grading_result(grading_run_id, task_id, student_id, netzwerk_id, crit
         cursor = conn.execute(
             "INSERT INTO grading_result (grading_run_id, task_id, student_id, netzwerk_id, status, "
             "llm_total_score, llm_max_score, flagged, confidence, error, criteria_json, document_file, "
-            "media_json, media_skipped_json, document_text, document_json, created_at) "
-            "VALUES (?, ?, ?, ?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "media_json, media_skipped_json, document_text, document_json, created_at, template_status) "
+            "VALUES (?, ?, ?, ?, 'imported', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (grading_run_id, task_id, student_id, netzwerk_id, llm_total_score, llm_max_score,
              1 if flagged else 0, confidence, error, criteria_json, document_file,
              json.dumps(media or []), json.dumps(media_skipped or []), document_text,
-             json.dumps(document) if document else None, created_at)
+             json.dumps(document) if document else None, created_at,
+             template_status if template_status in TEMPLATE_NOTES else None)
         )
         return cursor.lastrowid
 
@@ -9838,6 +9917,7 @@ def delete_grading_run(run_id, admin_id):
                      "(SELECT id FROM grading_result WHERE grading_run_id = ?)", (run_id,))
         conn.execute("DELETE FROM grading_result WHERE grading_run_id = ?", (run_id,))
         conn.execute("DELETE FROM grading_run WHERE id = ?", (run_id,))
+        _delete_copy_links_of_job(conn, run['job_id'])
         # OR IGNORE: the one-active-per-artifact index, should two have been replaced.
         conn.executemany("UPDATE OR IGNORE grading_result SET status = 'active' WHERE id = ?",
                          [(i,) for i in replaced])

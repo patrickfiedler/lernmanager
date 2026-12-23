@@ -23,10 +23,40 @@
     <span>
         {% if hints.unconfirmed %}<span style="border-left: 3px solid #dc2626; padding-left: 0.4rem;">⚠️ {{ hints.unconfirmed }} Kriterium/Kriterien musst du bestätigen</span>{% endif %}
         {% if hints.zero %}<span style="border-left: 3px solid #f59e0b; padding-left: 0.4rem; margin-left: 0.5rem;">{{ hints.zero }} mit 0 Punkten: genauer ansehen</span>{% endif %}
-        {% if not hints.unconfirmed and not hints.zero %}<span style="color: #166534;">👍 Keine Auffälligkeiten, kurzer Blick genügt</span>{% endif %}
+        {% if copy_boxes %}<span style="border-left: 3px solid #7c3aed; padding-left: 0.4rem; margin-left: 0.5rem;">🔗 Dateien mit gemeinsamem Ursprung, siehe unten</span>{% endif %}
+        {% if result.template_status %}<span class="badge badge-warning">{{ template_notes[result.template_status] }}</span>{% endif %}
+        {% if not hints.unconfirmed and not hints.zero and not copy_boxes and not result.template_status %}<span style="color: #166534;">👍 Keine Auffälligkeiten, kurzer Blick genügt</span>{% endif %}
     </span>
     <a href="{{ url_for('admin_grading_run_detail', run_id=run.id, klasse=klasse_filter) }}" class="btn btn-secondary btn-sm">← Zur Übersicht</a>
 </div>
+
+{% if run.copy_status and run.copy_status != 'ok' %}
+<p class="text-muted">⚠️ Kopien-Prüfung unvollständig ({{ run.copy_status }}): fehlende Hinweise heißen hier nichts.</p>
+{% endif %}
+{% for box in copy_boxes %}
+<details class="card mb-2" style="border: 1px solid #7c3aed;">
+    <summary style="cursor: pointer;">🔗 <strong>Gemeinsamer Ursprung mit {{ box.other_name }}</strong>
+        {% if box.source_name %}· vermutlich von {{ box.source_name }}{% endif %}</summary>
+    <p class="text-muted" style="margin: 0.5rem 0;">Ein Hinweis zum Nachfragen, kein Beweis. An Punkten ändert sich dadurch nichts.</p>
+    <p style="margin: 0.25rem 0;">
+        {% if box.identical %}Identische Datei.{% endif %}
+        {% if box.shared_ids %}{{ box.shared_ids }} gemeinsame Bearbeitungs-Kennungen.{% endif %}
+        {% if box.source_name and box.source_basis %}Quelle {{ box.source_basis }}.{% endif %}
+        {% if box.other %}<a href="{{ url_for('admin_grading_result_review', result_id=box.other.id, klasse=klasse_filter) }}">Zur Prüfung von {{ box.other_name }} →</a>{% endif %}
+    </p>
+    {% for r in box.received %}<p style="margin: 0;">{{ r.name }}: erhalten am {{ r.at }}</p>{% endfor %}
+    {% if box.files %}
+    <table class="table" style="font-size: 0.85rem; margin: 0.5rem 0 0;">
+        <thead><tr><th>Wer</th><th>Datei</th><th>erstellt</th><th>geändert</th><th>Dateizeit</th><th>Konto</th></tr></thead>
+        <tbody>
+            {% for f in box.files %}
+            <tr><td>{{ f.owner }}</td><td>{{ f.name }}</td><td>{{ f.created or '—' }}</td><td>{{ f.modified or '—' }}</td><td>{{ f.file_time or '—' }}</td><td>{{ f.account or '—' }}</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+    {% endif %}
+</details>
+{% endfor %}
 
 {% if queue_total %}<progress value="{{ queue_total - remaining_open }}" max="{{ queue_total }}" class="review-progress"></progress>{% endif %}
 

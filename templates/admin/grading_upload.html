@@ -4,6 +4,7 @@
 
 {% block content %}
 <script src="{{ url_for('static', filename='js/fflate.min.js') }}"></script>
+<script src="{{ url_for('static', filename='js/zip_times.js') }}"></script>
 
 <div class="flex flex-between flex-center mb-2">
     <h1>🎯 KI-Bewertung hochladen</h1>
@@ -204,7 +205,7 @@ function parseZipStreaming(file, onProgress) {
                 }
                 if (chunk) chunks.push(chunk);
                 if (final) {
-                    ensureStudent(login).files.push({ name: leaf, blob: new Blob(chunks) });
+                    ensureStudent(login).files.push({ name: leaf, path: entry.name, blob: new Blob(chunks) });
                     pending--;
                     if (onProgress) onProgress(login, leaf);
                     maybeResolve();
@@ -233,6 +234,7 @@ function parseZipStreaming(file, onProgress) {
 // --- Wiring: parse on file select, resolve logins, enable submit ---------
 let parsedStudents = null; // Map<login, {files}> from the zip
 let parsedScanLog = null;  // text of the zip's scan-folders *-log.md, if any
+let parsedFileTimes = {};  // entry name -> UTC ISO "modified" time (copy check)
 let matchedRoster = null;  // [{login, names, lernpfad, klasse, klassenstufe}] resolved by the server
 
 function updateSubmitEnabled() {
@@ -282,6 +284,7 @@ document.getElementById('archive-input').addEventListener('change', async functi
     const file = this.files[0];
     parsedStudents = null;
     parsedScanLog = null;
+    parsedFileTimes = {};
     matchedRoster = null;
     summaryDiv.style.display = 'none';
     summaryDiv.innerHTML = '';
@@ -301,6 +304,8 @@ document.getElementById('archive-input').addEventListener('change', async functi
         return;
     }
     parsedStudents = students;
+    // Optional: without it the upload works, the copy check just has no times.
+    parsedFileTimes = await zipFileTimes(file).catch(() => ({}));
     parseStatus.textContent = `${students.size} Ordner gefunden, gleiche mit Schülerliste ab …`;
 
     let resp;
@@ -388,6 +393,8 @@ document.getElementById('grading-upload-form').addEventListener('submit', async 
             lernmanager_checks: checks[m.login],
             login: m.login, names: m.names, lernpfad: m.lernpfad || undefined,
             klasse: m.klasse || undefined, klassenstufe: m.klassenstufe ?? undefined, files: [],
+            file_times: Object.fromEntries(((parsedStudents.get(m.login) || {}).files || [])
+                .filter(f => parsedFileTimes[f.path]).map(f => [f.name, parsedFileTimes[f.path]])),
         }));
         const manifest = { rubric, collected_at: new Date().toISOString(), students: manifestStudents };
 

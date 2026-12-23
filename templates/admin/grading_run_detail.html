@@ -36,6 +36,10 @@
 </nav>
 {% endif %}
 
+{% if run.copy_status and run.copy_status != 'ok' %}
+<p class="text-muted">⚠️ Kopien-Prüfung unvollständig ({{ run.copy_status }}).</p>
+{% endif %}
+
 {% set done_count = reviewable|length - open_results|length %}
 <div class="card mb-2" style="border: 2px solid var(--primary, #2563eb);">
     <div style="padding: 1rem;">
@@ -196,6 +200,8 @@
                     {% if r.hints.zero %}<span class="badge" title="Kriterien mit 0 Punkten von der KI">0 Punkte: {{ r.hints.zero }}</span>{% endif %}
                     {% if r.hints.reused %}<span class="badge badge-success" title="Frühere Korrektur übernommen">♻ {{ r.hints.reused }}</span>{% endif %}
                     {% if r.hints.changed %}<span class="badge badge-primary" title="Von dir geändert">✏️ {{ r.hints.changed }}</span>{% endif %}
+                    {% if r.copy_linked %}<span class="badge" style="background: #ede9fe; color: #5b21b6;" title="Dateien mit gemeinsamem Ursprung">🔗 gemeinsamer Ursprung</span>{% endif %}
+                    {% if r.template_status %}<span class="badge badge-warning">{{ template_notes[r.template_status] }}</span>{% endif %}
                 </td>
                 <td>{{ r.llm_total_score }} / {{ r.llm_max_score }}</td>
                 <td>{{ r.teacher_total_score if r.teacher_total_score is not none else '—' }}</td>

@@ -657,6 +657,7 @@ def internal_grading_results():
             rubric=payload.get('rubric'),
             textbausteine=payload.get('textbausteine'),
             scan_log=payload.get('scan_log'),
+            copy_check=payload.get('copy_check'),
         )
     except ValueError as e:
         # Logged, not 500'd -- a callback for an unknown/deleted run shouldn't
@@ -1559,9 +1560,11 @@ def admin_grading_run_detail(run_id):
     for r in reviewable:
         r['is_open'] = r['id'] in open_ids
         r['hints'] = models.grading_result_hints(r)
+        r['copy_linked'] = bool(models.copy_links_for(run['job_id'], r['netzwerk_id']))
 
     return render_template(
         'admin/grading_run_detail.html', run=run, results=results, reviewable=reviewable,
+        template_notes=models.TEMPLATE_NOTES,
         open_results=open_results, report_labels=models._GRADING_REPORT_LABELS,
         viewers=permissions.grading_run_viewers(results) if permissions.is_admin() else [],
         all_klassen=models.get_all_klassen() if permissions.is_admin() else [],
@@ -1727,6 +1730,42 @@ def admin_grading_result_klasse(result_id):
 
 # --- Page B: grading_review (teacher-review-ui.md §3-5 -- per-student review flow) ---
 
+def _copy_boxes(run, result):
+    """The review page's copy-check boxes. A student this user may not see stays
+    unnamed, and their file names (which carry names) stay out."""
+    boxes = []
+    for entry in models.copy_links_for(run['job_id'], result['netzwerk_id']):
+        link = entry['link']
+        other = models.find_grading_result_by_login(entry['other_job_id'], entry['other_login'])
+        visible = bool(other) and permissions.can_see_grading_result(other)
+        # login -> the name to show; the two logins of a link are the service's own
+        names = {result['netzwerk_id']: name_filter(result) if result['student_id'] else result['netzwerk_id']}
+        if visible:
+            names[entry['other_login']] = (name_filter(other) if other['student_id']
+                                           else entry['other_login'])
+        source = link.get('source_login')
+        if source and source not in names:   # may be a third student
+            third = (models.find_grading_result_by_login(run['job_id'], source)
+                     or models.find_grading_result_by_login(entry['other_job_id'], source))
+            if third and third['student_id'] and permissions.can_see_grading_result(third):
+                names[source] = name_filter(third)
+        unnamed = 'eine Person aus einer anderen Klasse'
+        boxes.append({
+            'other': other if visible else None,
+            'other_name': names.get(entry['other_login'], unnamed),
+            'identical': link.get('identical'),
+            'shared_ids': link.get('shared_ids'),
+            'source_name': names.get(source, unnamed) if source else None,
+            'source_basis': {'account': 'nach dem Speicher-Konto', 'date': 'nach dem Datum'}.get(link.get('source_basis')),
+            'received': [{'name': names[r['login']], 'at': models.to_local(r.get('at'), '%d.%m.%Y %H:%M')}
+                         for r in link.get('received') or [] if r.get('login') in names],
+            'files': [{'owner': names[f['login']], 'name': f.get('name'), 'account': f.get('account'),
+                       **{k: models.to_local(f.get(k), '%d.%m.%Y %H:%M') for k in ('created', 'modified', 'file_time')}}
+                      for f in link.get('files') or [] if f.get('login') in names],
+        })
+    return boxes
+
+
 @app.route('/admin/grading-result/<int:result_id>/review', methods=['GET', 'POST'])
 @staff_required
 def admin_grading_result_review(result_id):
@@ -1800,6 +1839,7 @@ def admin_grading_result_review(result_id):
     return render_template(
         'admin/grading_review.html', result=result, run=run, position=position,
         deviation_reasons=models.DEVIATION_REASONS,
+        copy_boxes=_copy_boxes(run, result), template_notes=models.TEMPLATE_NOTES,
         klasse_filter=klasse_filter,
         filter_klasse=models.get_klasse(klasse_filter) if klasse_filter else None,
         queue_total=len(queue), remaining_open=remaining_open, hints=models.grading_result_hints(result),
