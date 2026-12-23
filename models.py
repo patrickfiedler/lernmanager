@@ -6985,11 +6985,13 @@ def update_checkpoint_attempt_scores(attempt_id, question_scores, score,
                   by_id(question_scores), by_id(manual_scores), attempt_id))
 
 
-def get_text_quiz_answers(klasse_id=None, only_fallback=False, klasse_ids=None):
+def get_text_quiz_answers(klasse_id=None, mode='all', klasse_ids=None):
     """Get all text-based quiz answers (fill_blank, short_answer) for admin review.
 
     Returns flat list of dicts, one per text answer (not per attempt).
-    Filters: klasse_id narrows to one class, only_fallback shows ungraded answers only.
+    Filters: klasse_id narrows to one class. mode 'review' = waiting for a teacher
+    (not judged yet, or contested); 'fallback' = old answers counted as right
+    because no model answered (before 2026-12-23), nothing to decide; 'all'.
     """
     with db_session() as conn:
         sql = '''
@@ -7007,9 +7009,11 @@ def get_text_quiz_answers(klasse_id=None, only_fallback=False, klasse_ids=None):
             LEFT JOIN subtask sub ON qa.subtask_id = sub.id
             WHERE qa.antworten_json IS NOT NULL
         '''
-        if only_fallback:  # in SQL, so an old open answer does not drop out behind the LIMIT
-            sql += (""" AND (qa.offen > 0 OR qa.antworten_json LIKE '%"source": "fallback"%'"""
-                    """ OR qa.antworten_json LIKE '%"contested": true%')""")
+        # in SQL, so an old open answer does not drop out behind the LIMIT
+        if mode == 'review':
+            sql += """ AND (qa.offen > 0 OR qa.antworten_json LIKE '%"contested": true%')"""
+        elif mode == 'fallback':
+            sql += """ AND qa.antworten_json LIKE '%"source": "fallback"%'"""
         params = []
         if klasse_id:
             sql += ' AND k.id = ?'
@@ -7051,7 +7055,9 @@ def get_text_quiz_answers(klasse_id=None, only_fallback=False, klasse_ids=None):
 
             source = answer.get('source', '')
             contested = bool(answer.get('contested'))
-            if only_fallback and source not in ('pending', 'fallback') and not contested:
+            if mode == 'review' and source != 'pending' and not contested:
+                continue
+            if mode == 'fallback' and source != 'fallback':
                 continue
 
             # Look up question text by index

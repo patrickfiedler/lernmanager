@@ -2,7 +2,15 @@
 
 {% block title %}Quiz-Prüfung - Lernmanager{% endblock %}
 
+{% block container_class %}container-wide{% endblock %}
+
 {% block content %}
+<style>
+.container.container-wide { max-width: 1700px; }
+/* Fixed widths, and break inside long words: a long answer must never widen the table. */
+.quiz-table { table-layout: fixed; }
+.quiz-table td { overflow-wrap: anywhere; vertical-align: top; }
+</style>
 <h1>Quiz-Prüfung</h1>
 {% if is_admin %}<p><a href="{{ url_for('admin_quiz_urteile') }}">Festgelegte Urteile ansehen</a></p>{% endif %}
 
@@ -13,6 +21,7 @@
             <label for="filter"><strong>Anzeige:</strong></label>
             <select name="filter" id="filter">
                 <option value="review" {{ 'selected' if filter_mode == 'review' }}>Offen (ungeprüft, angefochten)</option>
+                <option value="fallback" {{ 'selected' if filter_mode == 'fallback' }}>Alte Fallbacks (zählten als richtig)</option>
                 <option value="all" {{ 'selected' if filter_mode == 'all' }}>Alle Textantworten</option>
             </select>
             <label for="klasse_id"><strong>Klasse:</strong></label>
@@ -33,16 +42,16 @@
 <!-- Answers Table -->
 {% if answers %}
 <div class="card">
-    <table class="table">
+    <table class="table quiz-table">
         <thead>
             <tr>
-                <th style="width: 130px;">Datum</th>
-                <th>Schüler</th>
-                <th>Klasse</th>
-                <th>Thema / Aufgabe</th>
-                <th>Frage</th>
+                <th style="width: 8rem;">Datum</th>
+                <th style="width: 11%;">Schüler</th>
+                <th style="width: 9%;">Klasse</th>
+                <th style="width: 16%;">Thema / Aufgabe</th>
+                <th style="width: 18%;">Frage</th>
                 <th>Antwort</th>
-                <th style="width: 80px;">Quelle</th>
+                <th style="width: 7rem;">Quelle</th>
             </tr>
         </thead>
         <tbody>
@@ -52,7 +61,7 @@
                 <td>{{ a.student_name }}</td>
                 <td>{{ a.klasse_name }}{% if a.contested %} <span class="badge badge-danger">angefochten</span>{% endif %}</td>
                 <td>
-                    {{ a.task_name }}{% if a.subtask_name %} / {{ a.subtask_name }}{% endif %}
+                    {{ a.task_name }}{% if a.subtask_name %} / {{ a.subtask_name|aufgabe_titel(60)|striptags }}{% endif %}
                 </td>
                 <td style="font-size: 0.9rem;">{{ a.question_text }}</td>
                 <td>

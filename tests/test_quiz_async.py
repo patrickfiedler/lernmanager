@@ -165,3 +165,13 @@ def test_contest_then_teacher_raises_the_score(setup, as_admin):
     assert (attempt["punkte"], attempt["bestanden"]) == (2, 1)
     assert models.lookup_quiz_verdict("Erkläre.", "R", "meine Antwort") is True
     assert "meine antwort" in client.get("/admin/quiz-urteile").get_data(as_text=True)
+
+
+def test_old_fallbacks_are_not_listed_as_open(setup):
+    _, st, _ = setup
+    old = {"0": {"text": "alt", "source": "fallback", "correct": True}}
+    new = {"0": {"text": "neu", "source": "pending", "correct": False}}
+    models.save_quiz_attempt(st, 1, 1, json.dumps(old))
+    models.save_quiz_attempt(st, 0, 1, json.dumps(new), offen=1)
+    texts = lambda mode: sorted(a["student_answer"] for a in models.get_text_quiz_answers(mode=mode))
+    assert (texts("review"), texts("fallback"), texts("all")) == (["neu"], ["alt"], ["alt", "neu"])

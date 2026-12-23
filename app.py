@@ -3852,11 +3852,10 @@ def admin_quiz_antworten():
     """Review text-based quiz answers (fill_blank, short_answer)."""
     filter_mode = request.args.get('filter', 'review')
     klasse_id = request.args.get('klasse_id', type=int)
-    only_fallback = (filter_mode == 'review')
     if klasse_id:
         permissions.require_klasse(klasse_id)
 
-    answers = models.get_text_quiz_answers(klasse_id=klasse_id, only_fallback=only_fallback,
+    answers = models.get_text_quiz_answers(klasse_id=klasse_id, mode=filter_mode,
                                            klasse_ids=permissions.visible_klasse_ids())
     klassen = permissions.visible_klassen()
 
