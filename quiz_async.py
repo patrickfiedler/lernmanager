@@ -48,7 +48,8 @@ def run_once():
             if _retry_at.get((attempt['id'], key), 0) > time.monotonic():
                 continue
             result = llm_grading.grade_answer(answer['frage'], answer['erwartet'], answer['text'],
-                                              attempt['student_id'], strict=True, background=True)
+                                              attempt['student_id'], strict=True, background=True,
+                                              fill_blank=answer.get('art') == 'fill_blank')
             if result is None:
                 _retry_at[(attempt['id'], key)] = time.monotonic() + RETRY_SECONDS
                 failed += 1

@@ -101,3 +101,29 @@ def test_quiz_endpoint_replaces_the_main_one_for_background_grading(db, monkeypa
     assert seen == {"model": "lokal", "url": "http://schule.invalid/v1/"}
     llm_grading.grade_answer("f", "e", "a", strict=True)
     assert seen["url"] is None
+
+
+def test_fill_blank_shows_no_model_sentence(db, monkeypatch):
+    import config
+
+    class Reply:
+        usage = None
+        class _C:
+            finish_reason = "stop"
+            class message:
+                content = '{"correct": false, "feedback": "Richtig wäre Pixel."}'
+        choices = [_C()]
+
+    class Client:
+        def with_options(self, **kw):
+            return self
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**kw):
+                    return Reply()
+
+    monkeypatch.setattr(config, "LLM_ENABLED", True)
+    monkeypatch.setattr(llm_grading, "_get_client", lambda *a: Client())
+    result = llm_grading.grade_answer("f", "Pixel", "Bit", strict=True, fill_blank=True)
+    assert (result["correct"], result["feedback"]) == (False, "Leider nicht richtig.")

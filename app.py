@@ -8883,7 +8883,8 @@ def _grade_warmup_answer(question, answer, usage_tag='llm_grading', strict=False
         # LLM fallback
         result = llm_grading.grade_answer(
             question['text'], ', '.join(question['answers']),
-            student_text, session.get('student_id'), usage_tag=usage_tag, strict=strict
+            student_text, session.get('student_id'), usage_tag=usage_tag, strict=strict,
+            fill_blank=True  # ignored for checkpoints, which have their own prompt
         )
         if result is None:
             return None, '', 'error', None, None

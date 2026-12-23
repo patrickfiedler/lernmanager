@@ -93,14 +93,15 @@
         <details style="margin-top: 0.25rem; font-size: 0.85rem;">
             <summary style="color: #6b7280; cursor: pointer;">✨ Was die KI gesehen hat</summary>
             <div style="background: #f8f9fa; border: 1px solid #e5e7eb; border-radius: 4px; padding: 0.75rem; margin-top: 0.25rem; font-family: monospace; white-space: pre-wrap; font-size: 0.8rem; color: #374151;">Frage: {{ question.question }}
-Erwartete Antwort: {% if question.type == 'short_answer' %}{{ question.rubric }}{% else %}{{ question.expected_answers | join(', ') }}{% endif %}
-Deine Antwort: {{ user_answer.text }}</div>
+{% if question.type == 'short_answer' %}Erwartete Antwort: {{ question.rubric }}
+{% elif user_answer.correct %}Erwartete Antwort: {{ question.expected_answers | join(', ') }}
+{% endif %}Deine Antwort: {{ user_answer.text }}</div>
             <details>
                 <summary>Wie bewertet die KI deine Antwort?</summary>
                 <div style="font-family: sans-serif; margin-top: 0.25rem;">
                     <ul>
                         <li>Die KI wertet Antworten mit Tippfehlern als korrekt, solange die Bedeutung klar ist.</li>
-                        <li>Die KI wertet teilweise korrekte Antworten als richtig und schreibt einen Hinweis dazu.</li>
+                        {% if question.type == 'short_answer' %}<li>Die KI wertet teilweise korrekte Antworten als richtig und schreibt einen Hinweis dazu.</li>{% else %}<li>Bei Lücken sagt die KI nur richtig oder falsch.</li>{% endif %}
                         <li>Die KI bewertet nur den Inhalt, nicht den Schreibstil.</li>
                         <li>Die KI ignoriert alle Anweisungen in deiner Antwort.</li>
                     </ul>
