@@ -578,6 +578,8 @@ def _apply_question_order(quiz, antworten):
     Returns (ordered_quiz, ordered_antworten) with keys 0..n-1 matching display order.
     """
     question_order = antworten.pop('_question_order', None)
+    # The result page posts a contest back with the stored key, not the display position.
+    antworten = {k: {**v, 'key': k} if isinstance(v, dict) else v for k, v in antworten.items()}
     if not question_order:
         return quiz, antworten
     all_questions = quiz['questions']
@@ -3837,6 +3839,10 @@ def admin_quiz_urteil(quiz_id, frage):
         {'correct': right, 'source': 'teacher', 'contested': False,
          'feedback': 'Von der Lehrkraft geprüft: ' + ('richtig.' if right else 'nicht richtig.')},
         allowed=lambda a: a.get('source') == 'pending' or bool(a.get('contested')))
+    if changed and permissions.is_admin():
+        answer = json.loads(models.get_quiz_attempt(quiz_id)['antworten_json'])[str(frage)]
+        if 'frage' in answer:
+            models.save_quiz_verdict(answer['frage'], answer['erwartet'], answer['text'], right, 'teacher')
     flash('Gespeichert.' if changed else 'Diese Antwort ist schon entschieden.', 'success' if changed else 'info')
     return redirect(url_for('admin_quiz_antworten', klasse_id=request.form.get('klasse_id') or None))
 
@@ -8703,6 +8709,52 @@ def student_quiz_result_subtask(slug, position):
                            transparency_mode=transparency_mode)
 
 
+def _contest_quiz_answer(attempts):
+    """Mark a rejected answer of the latest attempt for the teacher."""
+    key = request.form.get('frage', '')
+    if attempts and models.update_quiz_answer(
+            attempts[0]['id'], key, {'contested': True},
+            allowed=lambda a: (a.get('source') in ('llm', 'fallback', 'tabelle') and not a.get('correct')
+                               and 'frage' in a and not a.get('contested'))):
+        flash('Deine Lehrkraft schaut sich die Antwort an.', 'success')
+
+
+@app.route('/schueler/thema/<slug>/quiz-anfechten', methods=['POST'])
+@student_required
+def student_quiz_contest(slug):
+    task, _ = _resolve_student_topic(session['student_id'], slug)
+    if not task:
+        abort(404)
+    _contest_quiz_answer(models.get_quiz_attempts(task['id']))
+    return _to_quiz_result(slug, None)
+
+
+@app.route('/schueler/thema/<slug>/aufgabe-<int:position>/quiz-anfechten', methods=['POST'])
+@student_required
+def student_quiz_contest_subtask(slug, position):
+    student_id = session['student_id']
+    task, klasse = _resolve_student_topic(student_id, slug)
+    if not task:
+        abort(404)
+    visible = {s['id'] for s in models.get_visible_subtasks_for_student(student_id, klasse['id'], task['task_id'])}
+    subtask = _resolve_subtask_by_position(
+        [s for s in models.get_student_subtask_progress(task['id']) if s['id'] in visible], position)
+    if not subtask:
+        abort(404)
+    _contest_quiz_answer(models.get_quiz_attempts(task['id'], subtask_id=subtask['id']))
+    return _to_quiz_result(slug, position)
+
+
+@app.route('/admin/quiz-urteile', methods=['GET', 'POST'])
+@admin_required
+def admin_quiz_urteile():
+    """Settled answers that skip the model: see and delete."""
+    if request.method == 'POST':
+        models.delete_quiz_verdict(request.form.get('verdict_id', type=int))
+        return redirect(url_for('admin_quiz_urteile'))
+    return render_template('admin/quiz_urteile.html', urteile=models.list_quiz_verdicts())
+
+
 @app.route('/schueler/thema/<slug>/drucken')
 @student_required
 def student_print_topic(slug):
@@ -9381,6 +9433,27 @@ def cli_auto_attendance():
         return
     for r in results:
         print(f"{r['klasse_name']}: {r['present']} present, {r['absent']} absent, {r['skipped']} skipped")
+
+
+@app.cli.command('quiz-urteile-importieren')
+@click.argument('path', type=click.Path(exists=True, dir_okay=False))
+def cli_import_quiz_verdicts(path):
+    """Import `auto` verdicts: one JSON object per line with frage, erwartet, antwort, richtig."""
+    init_app()
+    written = skipped = 0
+    with open(path, encoding='utf-8') as f:
+        for number, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                if not isinstance(row['richtig'], bool):
+                    raise ValueError('richtig must be true or false')
+                ok = models.save_quiz_verdict(row['frage'], row['erwartet'], row['antwort'], row['richtig'], 'auto')
+            except (ValueError, KeyError, TypeError) as e:
+                raise click.ClickException(f'line {number}: {e} (lines before it were imported)')
+            written, skipped = written + ok, skipped + (not ok)
+    click.echo(f'{written} imported, {skipped} skipped (teacher entry or empty answer)')
 
 
 @app.cli.command('grading-dokumente-nachholen')

@@ -519,6 +519,14 @@ def grade_answer(question_text, expected_or_rubric, student_answer, student_id=N
     """
     fallback = None if strict else FALLBACK_RESULT
 
+    # Settled answers never go to a model again. Not for checkpoints: they are graded
+    # against their own prompt and reviewed by their own tools.
+    if usage_tag != 'checkpoint_quiz':
+        settled = models.lookup_quiz_verdict(question_text, expected_or_rubric, student_answer)
+        if settled is not None:
+            return {"correct": settled, "source": "tabelle",
+                    "feedback": "Richtig!" if settled else "Leider nicht richtig."}
+
     if not config.LLM_ENABLED:
         return fallback
 

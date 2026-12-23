@@ -4,6 +4,7 @@
 
 {% block content %}
 <h1>Quiz-Prüfung</h1>
+{% if is_admin %}<p><a href="{{ url_for('admin_quiz_urteile') }}">Festgelegte Urteile ansehen</a></p>{% endif %}
 
 <!-- Filter -->
 <div class="card mb-2">
@@ -81,6 +82,8 @@
                         <span class="badge badge-warning">Fallback</span>
                     {% elif a.source == 'pending' %}
                         <span class="badge badge-warning">Offen</span>
+                    {% elif a.source == 'tabelle' %}
+                        <span class="badge badge-success">Festgelegt</span>
                     {% elif a.source == 'teacher' %}
                         <span class="badge badge-success">Lehrkraft</span>
                     {% elif a.source == 'llm' %}

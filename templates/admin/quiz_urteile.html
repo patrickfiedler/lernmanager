@@ -1,0 +1,38 @@
+{% extends 'base.html' %}
+
+{% block title %}Quiz-Urteile - Lernmanager{% endblock %}
+
+{% block content %}
+<div class="flex flex-between flex-center mb-2">
+    <h1>Quiz-Urteile</h1>
+    <a href="{{ url_for('admin_quiz_antworten') }}" class="btn btn-secondary">← Quiz-Prüfung</a>
+</div>
+<p class="text-muted">Diese Antworten werden ohne KI bewertet. Gilt für alle Klassen. Wird die Frage oder die erwartete Antwort geändert, passt der Eintrag nicht mehr.</p>
+{% if urteile %}
+<div class="card">
+    <table class="table">
+        <thead><tr><th>Frage</th><th>Erwartet</th><th>Antwort</th><th>Urteil</th><th>Herkunft</th><th></th></tr></thead>
+        <tbody>
+            {% for u in urteile %}
+            <tr>
+                <td>{{ u.frage }}</td>
+                <td>{{ u.erwartet }}</td>
+                <td>{{ u.antwort_norm }}</td>
+                <td>{{ '✅ richtig' if u.richtig else '❌ falsch' }}</td>
+                <td>{{ 'Lehrkraft' if u.source == 'teacher' else 'Import' }}</td>
+                <td>
+                    <form method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                        <input type="hidden" name="verdict_id" value="{{ u.id }}">
+                        <button type="submit" class="btn btn-secondary btn-sm">Löschen</button>
+                    </form>
+                </td>
+            </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<div class="card text-center text-muted"><p>Noch keine Einträge.</p></div>
+{% endif %}
+{% endblock %}

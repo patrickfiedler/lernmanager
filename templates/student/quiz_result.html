@@ -89,6 +89,15 @@
             💬 {{ user_answer.feedback }}{% if user_answer.source == 'llm' %} <span style="font-size:0.75rem; color:#6b7280; margin-left:0.5rem;">✨ KI</span>{% endif %}
         </div>
         {% endif %}
+        {% if user_answer.contested %}
+        <p class="text-muted" style="margin: 0.25rem 0;">✋ Angefochten – deine Lehrkraft schaut sich die Antwort an.</p>
+        {% elif not user_answer.correct and user_answer.frage and user_answer.source in ['llm', 'fallback', 'tabelle'] %}
+        <form method="POST" action="{% if position %}{{ url_for('student_quiz_contest_subtask', slug=slug, position=position) }}{% else %}{{ url_for('student_quiz_contest', slug=slug) }}{% endif %}" style="margin: 0.25rem 0;">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="frage" value="{{ user_answer.key }}">
+            <button type="submit" class="btn btn-secondary btn-sm">✋ Meine Antwort stimmt doch</button>
+        </form>
+        {% endif %}
         {% if transparency_mode and user_answer.source == 'llm' %}
         <details style="margin-top: 0.25rem; font-size: 0.85rem;">
             <summary style="color: #6b7280; cursor: pointer;">✨ Was die KI gesehen hat</summary>

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -937,6 +938,19 @@ def init_db():
             -- ============ Grading Service (grading-with-llm Phase 2) ============
             -- One row per imported batch from the grading service (spec §7/§10 Phase 2).
             -- Klasse/task-level summary; per-student outcomes live in grading_result.
+            -- migrate_106: settled quiz verdicts, checked before any model call
+            CREATE TABLE IF NOT EXISTS quiz_verdict (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                frage_hash TEXT NOT NULL,
+                antwort_norm TEXT NOT NULL,
+                richtig INTEGER NOT NULL,
+                source TEXT NOT NULL,  -- teacher / auto
+                frage TEXT NOT NULL,
+                erwartet TEXT NOT NULL,
+                zeit TEXT NOT NULL DEFAULT (datetime('now','localtime')),
+                UNIQUE (frage_hash, antwort_norm)
+            );
+
             CREATE TABLE IF NOT EXISTS grading_run (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 job_id TEXT NOT NULL,
@@ -4903,6 +4917,52 @@ def save_quiz_attempt(student_task_id, punkte, max_punkte, antworten_json, subta
         ''', (student_task_id, subtask_id, punkte, max_punkte, 1 if bestanden else 0, antworten_json,
               quiz_snapshot, now_local(), offen))
         return cursor.lastrowid, bestanden
+
+
+def normalise_quiz_answer(text):
+    """Ignore case, extra spaces and punctuation -- but not inside numbers (3,5 / 1:2),
+    and no sign or operator: '-5', 'x<5' and 'x>5' stay different answers."""
+    text = re.sub(r'(?<!\d)[.,:](?!\d)|(?<=\d)[.,:](?!\d)|(?<!\d)[.,:](?=\d)|[;!?"\'„“”‚‘’«»()]',
+                  ' ', (text or '').casefold())
+    return ' '.join(text.split())
+
+
+def _quiz_question_hash(frage, erwartet):
+    return hashlib.sha256(f'{frage}\x00{erwartet}'.encode('utf-8')).hexdigest()
+
+
+def lookup_quiz_verdict(frage, erwartet, antwort):
+    """True/False if this answer to this question is settled, else None."""
+    with db_session() as conn:
+        row = conn.execute("SELECT richtig FROM quiz_verdict WHERE frage_hash = ? AND antwort_norm = ?",
+                           (_quiz_question_hash(frage, erwartet), normalise_quiz_answer(antwort))).fetchone()
+    return None if row is None else bool(row['richtig'])
+
+
+def save_quiz_verdict(frage, erwartet, antwort, richtig, source):
+    """source 'teacher' replaces anything; 'auto' never replaces a teacher's entry.
+    Returns True if written."""
+    norm = normalise_quiz_answer(antwort)
+    if not norm:
+        return False
+    with db_session() as conn:
+        cursor = conn.execute(
+            "INSERT INTO quiz_verdict (frage_hash, antwort_norm, richtig, source, frage, erwartet, zeit) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (frage_hash, antwort_norm) DO UPDATE SET "
+            "richtig = excluded.richtig, source = excluded.source, zeit = excluded.zeit "
+            "WHERE excluded.source = 'teacher' OR quiz_verdict.source != 'teacher'",
+            (_quiz_question_hash(frage, erwartet), norm, int(bool(richtig)), source, frage, erwartet, now_local()))
+        return cursor.rowcount > 0
+
+
+def list_quiz_verdicts():
+    with db_session() as conn:
+        return [dict(r) for r in conn.execute("SELECT * FROM quiz_verdict ORDER BY frage, antwort_norm")]
+
+
+def delete_quiz_verdict(verdict_id):
+    with db_session() as conn:
+        conn.execute("DELETE FROM quiz_verdict WHERE id = ?", (verdict_id,))
 
 
 def pending_quiz_attempts():

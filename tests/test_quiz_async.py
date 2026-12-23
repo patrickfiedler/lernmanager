@@ -127,3 +127,41 @@ def test_fill_blank_shows_no_model_sentence(db, monkeypatch):
     monkeypatch.setattr(llm_grading, "_get_client", lambda *a: Client())
     result = llm_grading.grade_answer("f", "Pixel", "Bit", strict=True, fill_blank=True)
     assert (result["correct"], result["feedback"]) == (False, "Leider nicht richtig.")
+
+
+def test_normalise_keeps_numbers_and_signs(db):
+    n = models.normalise_quiz_answer
+    assert n("  Das  Pixel. ") == n("das pixel")
+    assert n("3,5") != n("35") and n("-5") != n("5") and n("x<5") != n("x>5")
+
+
+def test_settled_answer_needs_no_model_and_teacher_wins(db, monkeypatch):
+    monkeypatch.setattr(llm_grading, "_call_llm", lambda *a, **k: pytest.fail("model asked"))
+    assert models.save_quiz_verdict("f", "e", "Ja!", True, "teacher")
+    assert not models.save_quiz_verdict("f", "e", "ja", False, "auto")
+    assert llm_grading.grade_answer("f", "e", " ja ", strict=True)["correct"] is True
+    assert models.lookup_quiz_verdict("f", "geändert", "ja") is None
+
+
+def test_contest_then_teacher_raises_the_score(setup, as_admin):
+    client, st, monkeypatch = setup
+    _submit(client)
+    _model(monkeypatch, {"correct": False, "feedback": "Nein.", "source": "llm"})
+    quiz_async.run_once()
+    with client.session_transaction() as sess:
+        student = sess["student_id"]
+        sess.pop("admin_id", None)
+    page = client.get("/schueler/thema/testthema/quiz-ergebnis").get_data(as_text=True)
+    assert "Meine Antwort stimmt doch" in page and 'name="frage" value="1"' in page
+    client.post("/schueler/thema/testthema/quiz-anfechten", data={"frage": "1"})
+    attempt = models.get_quiz_attempts(st)[0]
+    assert json.loads(attempt["antworten_json"])["1"]["contested"] is True
+    with client.session_transaction() as sess:
+        sess.pop("student_id")
+        sess["admin_id"] = 1
+    assert "angefochten" in client.get("/admin/quiz-antworten").get_data(as_text=True)
+    client.post(f"/admin/quiz-antworten/{attempt['id']}/1/urteil", data={"richtig": "1"})
+    attempt = models.get_quiz_attempts(st)[0]
+    assert (attempt["punkte"], attempt["bestanden"]) == (2, 1)
+    assert models.lookup_quiz_verdict("Erkläre.", "R", "meine Antwort") is True
+    assert "meine antwort" in client.get("/admin/quiz-urteile").get_data(as_text=True)
