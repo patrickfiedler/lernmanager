@@ -94,6 +94,16 @@ document.querySelectorAll('.qi-container').forEach(function (container) {
     sync();   // an untouched ordering question still has an order to submit
 });
 
+// The answer box grows with the text, so a long answer stays readable as a whole.
+document.querySelectorAll('.quiz-question textarea').forEach(function (box) {
+    function fit() {
+        box.style.height = 'auto';
+        box.style.height = (box.scrollHeight + box.offsetHeight - box.clientHeight) + 'px';
+    }
+    box.addEventListener('input', fit);
+    fit();
+});
+
 // One click sends; a second one would grade everything twice.
 var quizForm = document.querySelector('form[method="POST"] .quiz-question').closest('form');
 quizForm.addEventListener('submit', function () {
