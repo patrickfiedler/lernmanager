@@ -237,6 +237,22 @@
             </table>
         </div>
 
+        <div class="card">
+            <div class="card-header">🔒 Nur für Lehrkräfte</div>
+            <div style="padding: 0.75rem;">
+                <label for="deviation_reason" style="font-size: 0.85rem;">Grund für die Abweichung</label>
+                <select name="deviation_reason" id="deviation_reason" class="form-control">
+                    <option value="">–</option>
+                    {% for key, label in deviation_reasons.items() %}
+                    <option value="{{ key }}" {% if result.deviation_reason == key %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+                <label for="review_note" style="font-size: 0.85rem; display: block; margin-top: 0.5rem;">Notiz zur Bewertung</label>
+                <textarea name="review_note" id="review_note" rows="2" maxlength="2000" class="form-control">{{ result.review_note or '' }}</textarea>
+                <small class="text-muted">Schüler sehen das nicht. Es steht auf keinem Zettel und geht nicht an den Bewertungsdienst.</small>
+            </div>
+        </div>
+
         <div class="review-actions flex flex-between" style="position: sticky; bottom: 0; background: white; padding: 0.75rem; border-top: 1px solid #e5e7eb;">
             <div class="flex gap-1">
                 {% if prev_result %}

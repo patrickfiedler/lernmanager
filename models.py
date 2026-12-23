@@ -992,6 +992,8 @@ def init_db():
                 reviewed_at TEXT,
                 released_at TEXT,
                 released_by INTEGER,
+                review_note TEXT,  -- migrate_104: teacher only, never to students
+                deviation_reason TEXT,  -- migrate_104: model_error/outside_knowledge/other
                 superseded_by_id INTEGER,
                 klasse_id INTEGER,  -- set by hand, overrides the visibility rule (migrate_073)
                 document_json TEXT,  -- graded document: download + preview pages (migrate_074)
@@ -9213,6 +9215,11 @@ def reviewed_grading_students(run_id, results=None):
                 for c in r['criteria']
             ],
         })
+        # A score lowered for something the model cannot know (copying) must not
+        # come back pre-filled for the author of the same text. The reason itself
+        # and the note stay here.
+        if r.get('deviation_reason') == 'outside_knowledge':
+            students[-1]['no_reuse'] = True
     return students
 
 
@@ -9558,6 +9565,22 @@ def get_active_grading_result(student_id, task_id):
     return _row_to_grading_result(row) if row else None
 
 
+DEVIATION_REASONS = {
+    'model_error': 'KI hat falsch bewertet',
+    'outside_knowledge': 'Ich weiß etwas, das die KI nicht wissen kann (z. B. abgeschrieben)',
+    'other': 'Anderer Grund',
+}
+
+
+def set_grading_result_note(result_id, note, reason):
+    """The teacher's private remark on a result (migrate_104). Never part of a
+    slip, export or report; of the reason only the no_reuse flag leaves the server."""
+    with db_session() as conn:
+        conn.execute("UPDATE grading_result SET review_note = ?, deviation_reason = ? WHERE id = ?",
+                     ((note or '').strip()[:2000] or None,
+                      reason if reason in DEVIATION_REASONS else None, result_id))
+
+
 def save_grading_result_review(result_id, criteria):
     """
     Page B 'Speichern' (teacher-review-ui.md §4): persist per-criterion
@@ -9696,7 +9719,8 @@ def delete_grading_run(run_id, admin_id):
 # --- Audit log + undo (migrate_072, Patrick 2026-11-02) ---
 
 _GRADING_SNAPSHOT_COLUMNS = ('status', 'criteria_json', 'teacher_total_score', 'reviewed_at',
-                             'released_at', 'released_by', 'superseded_by_id', 'klasse_id')
+                             'released_at', 'released_by', 'superseded_by_id', 'klasse_id',
+                             'review_note', 'deviation_reason')
 
 GRADING_AUDIT_LABELS = {
     'review': 'Geprüft', 'release': 'Freigegeben', 'release_bulk': 'Sammel-Freigabe',
@@ -9747,6 +9771,8 @@ def _audit_summary(before, after):
                      f"-> {after['teacher_total_score'] if after['teacher_total_score'] is not None else 'KI'}")
     if before.get('klasse_id') != after.get('klasse_id'):
         parts.append('Klasse geändert')
+    if any(before.get(c) != after.get(c) for c in ('review_note', 'deviation_reason')):
+        parts.append('Notiz geändert')
     return ', '.join(parts)
 
 

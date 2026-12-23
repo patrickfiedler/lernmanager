@@ -1767,6 +1767,9 @@ def admin_grading_result_review(result_id):
             criteria.append(entry)
         with models.grading_audit(session['admin_id'], 'review', [result_id]):
             models.save_grading_result_review(result_id, criteria)
+            if 'review_note' in request.form:
+                models.set_grading_result_note(result_id, request.form['review_note'],
+                                               request.form.get('deviation_reason'))
 
         if action == 'save_next':
             nxt = models.get_next_in_review_queue(run['id'], result_id, own_results)
@@ -1793,6 +1796,7 @@ def admin_grading_result_review(result_id):
 
     return render_template(
         'admin/grading_review.html', result=result, run=run, position=position,
+        deviation_reasons=models.DEVIATION_REASONS,
         klasse_filter=klasse_filter,
         filter_klasse=models.get_klasse(klasse_filter) if klasse_filter else None,
         queue_total=len(queue), remaining_open=remaining_open, hints=models.grading_result_hints(result),
