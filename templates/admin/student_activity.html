@@ -142,7 +142,9 @@
                     {% elif event.event_type == 'quiz_attempt' %}
                         {{ event.metadata.get('punkte', '?') }}/{{ event.metadata.get('max_punkte', '?') }} Punkte
                         ({{ event.metadata.get('prozent', '?') }}%)
-                        {% if event.metadata.get('bestanden') %}
+                        {% if event.metadata.get('offen') and not event.metadata.get('bestanden') %}
+                            <span>⏳ noch nicht geprüft</span>
+                        {% elif event.metadata.get('bestanden') %}
                             <span style="color: green;">✓ Bestanden</span>
                         {% else %}
                             <span style="color: red;">✗ Nicht bestanden</span>

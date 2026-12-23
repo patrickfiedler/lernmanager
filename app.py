@@ -37,6 +37,7 @@ import artifact_processor
 import artifact_checker
 import gate_card
 import feedback_sender
+import quiz_async
 from permissions import admin_required, staff_required
 import permissions
 import inline_images
@@ -3824,6 +3825,22 @@ def admin_quiz_antworten():
                          klasse_id=klasse_id)
 
 
+@app.route('/admin/quiz-antworten/<int:quiz_id>/<int:frage>/urteil', methods=['POST'])
+@staff_required
+def admin_quiz_urteil(quiz_id, frage):
+    """The teacher settles an answer the model has not judged, or a contested one."""
+    attempt = models.get_quiz_attempt(quiz_id) or abort(404)
+    permissions.require_klasse(attempt['klasse_id'])
+    right = request.form.get('richtig') == '1'
+    changed = models.update_quiz_answer(
+        quiz_id, str(frage),
+        {'correct': right, 'source': 'teacher', 'contested': False,
+         'feedback': 'Von der Lehrkraft geprüft: ' + ('richtig.' if right else 'nicht richtig.')},
+        allowed=lambda a: a.get('source') == 'pending' or bool(a.get('contested')))
+    flash('Gespeichert.' if changed else 'Diese Antwort ist schon entschieden.', 'success' if changed else 'info')
+    return redirect(url_for('admin_quiz_antworten', klasse_id=request.form.get('klasse_id') or None))
+
+
 # ============ Admin: Checkpoint Review (Chemie Punktekonto) ============
 #
 # Reads what checkpoint_answer/checkpoint_attempt logged (migrate_047) and lets a
@@ -6315,6 +6332,7 @@ def student_klasse(slug):
             models.mark_feedback_seen(ai_feedback['id'], student_id)
             ai_feedback['seen'] = True
     feedback_sender.kick()   # retry what the m920x missed; never waits
+    quiz_async.kick()        # same for quiz answers still unchecked
 
     # Latest uploaded file of this topic. One file per (student, task): units use the
     # "gradual artifact building" pattern, every upload card shares the same document.
@@ -6893,6 +6911,25 @@ def _older_file_date(feedback, unit_artifact_file):
     return f'{sent[8:10]}.{sent[5:7]}., {sent[11:16]} Uhr'
 
 
+def _quiz_waits(attempt):
+    """True while open answers can still decide this attempt."""
+    return (attempt['offen'] > 0 and not attempt['bestanden']
+            and attempt['punkte'] + attempt['offen'] >= models.quiz_min_points(attempt['max_punkte']))
+
+
+def _to_quiz_result(slug, position):
+    if position:
+        return redirect(url_for('student_quiz_result_subtask', slug=slug, position=position))
+    return redirect(url_for('student_quiz_result', slug=slug))
+
+
+def _quiz_status(attempt):
+    """?status=1 on a result page: the waiting page asks whether something changed."""
+    if attempt['offen']:
+        quiz_async.kick()
+    return jsonify(offen=attempt['offen'])
+
+
 def _handle_quiz(student_id, student, task, slug, quiz_json_str, subtask_id=None, position=None):
     """Shared quiz logic for topic and subtask quizzes."""
     student_task_id = task['id']
@@ -6916,9 +6953,19 @@ def _handle_quiz(student_id, student, task, slug, quiz_json_str, subtask_id=None
         flash('Für dich sind aktuell keine Fragen in diesem Quiz verfügbar. Versuche es später erneut.', 'warning')
         return redirect(url_for('student_klasse', slug=slug))
 
+    # A second submit while the last one is still being checked would start a
+    # second grading: show the waiting page instead. Once it cannot pass any more,
+    # or has passed, a new try is free.
+    latest = models.get_quiz_attempts(student_task_id, subtask_id=subtask_id)
+    if latest and _quiz_waits(latest[0]):
+        quiz_async.kick()
+        flash('Dein Quiz wird noch geprüft.', 'info')
+        return _to_quiz_result(slug, position if subtask_id else None)
+
     if request.method == 'POST':
         # Grade the quiz using the mapping from hidden fields
         punkte = 0
+        offen = 0
         antworten = {}
 
         question_order = json.loads(request.form.get('question_order', '[]'))
@@ -6929,28 +6976,23 @@ def _handle_quiz(student_id, student, task, slug, quiz_json_str, subtask_id=None
             question = quiz['questions'][original_q_idx]
             qtype = question.get('type', 'multiple_choice')
 
-            if qtype == 'fill_blank':
+            if qtype in ('fill_blank', 'short_answer'):
                 student_text = request.form.get(f'q{shuffled_idx}', '').strip()
+                expected = (', '.join(question['answers']) if qtype == 'fill_blank'
+                            else question['rubric'])
+                # Question and expected answer travel with the answer: grading happens
+                # later, and the quiz may be edited meanwhile.
+                answer = {"text": student_text, "frage": question['text'], "erwartet": expected,
+                          "art": qtype}
                 if not student_text:
-                    antworten[str(original_q_idx)] = {"text": "", "correct": False, "feedback": "Keine Antwort.", "source": "empty"}
-                elif student_text.lower() in [a.lower() for a in question['answers']]:
+                    answer.update(correct=False, feedback="Keine Antwort.", source="empty")
+                elif qtype == 'fill_blank' and student_text.lower() in [a.lower() for a in question['answers']]:
                     punkte += 1
-                    antworten[str(original_q_idx)] = {"text": student_text, "correct": True, "feedback": "Richtig!", "source": "match"}
+                    answer.update(correct=True, feedback="Richtig!", source="match")
                 else:
-                    result = llm_grading.grade_answer(question['text'], ', '.join(question['answers']), student_text, student_id)
-                    if result['correct']:
-                        punkte += 1
-                    antworten[str(original_q_idx)] = {"text": student_text, **result}
-
-            elif qtype == 'short_answer':
-                student_text = request.form.get(f'q{shuffled_idx}', '').strip()
-                if not student_text:
-                    antworten[str(original_q_idx)] = {"text": "", "correct": False, "feedback": "Keine Antwort.", "source": "empty"}
-                else:
-                    result = llm_grading.grade_answer(question['text'], question['rubric'], student_text, student_id)
-                    if result['correct']:
-                        punkte += 1
-                    antworten[str(original_q_idx)] = {"text": student_text, **result}
+                    offen += 1
+                    answer.update(correct=False, feedback="Wird noch geprüft.", source="pending")
+                antworten[str(original_q_idx)] = answer
 
             elif quiz_grading.is_interactive(qtype):
                 # The field carries JSON written by quiz_interactive.js: an array of
@@ -6993,44 +7035,32 @@ def _handle_quiz(student_id, student, task, slug, quiz_json_str, subtask_id=None
         punkte = int(punkte) if punkte == int(punkte) else punkte
         attempt_id, bestanden = models.save_quiz_attempt(
             student_task_id, punkte, max_punkte, json.dumps(antworten),
-            subtask_id=subtask_id, quiz_snapshot=quiz_json_str
+            subtask_id=subtask_id, quiz_snapshot=quiz_json_str, offen=offen
         )
 
-        llm_answers = [v for v in antworten.values() if isinstance(v, dict) and v.get('source') == 'llm']
-        analytics_meta = {
-            'student_task_id': student_task_id,
-            'subtask_id': subtask_id,
-            'punkte': punkte,
-            'max_punkte': max_punkte,
-            'bestanden': bestanden,
-            'prozent': int((punkte / max_punkte) * 100) if max_punkte > 0 else 0
-        }
-        if llm_answers:
-            analytics_meta['llm_provider'] = llm_answers[0].get('llm_provider', config.LLM_PROVIDER)
-            analytics_meta['llm_model'] = llm_answers[0].get('llm_model', config.LLM_MODEL)
-            analytics_meta['llm_graded_count'] = len(llm_answers)
         models.log_analytics_event(
             event_type='quiz_attempt',
             user_id=student_id,
             user_type='student',
-            metadata=analytics_meta
+            metadata={
+                'student_task_id': student_task_id,
+                'subtask_id': subtask_id,
+                'punkte': punkte,
+                'max_punkte': max_punkte,
+                'bestanden': bestanden,
+                'offen': offen,
+                'prozent': int((punkte / max_punkte) * 100) if max_punkte > 0 else 0
+            }
         )
 
-        if subtask_id and bestanden:
-            models.advance_to_next_subtask(student_task_id, subtask_id)
-
-        if models.check_task_completion(student_task_id):
+        if bestanden:
+            models.apply_quiz_pass(student_task_id, subtask_id)
+        elif models.check_task_completion(student_task_id):
             models.mark_task_complete(student_task_id)
-            models.log_analytics_event(
-                event_type='task_complete',
-                user_id=student_id,
-                user_type='student',
-                metadata={'student_task_id': student_task_id}
-            )
+        if offen:
+            quiz_async.kick()
 
-        if subtask_id and position:
-            return redirect(url_for('student_quiz_result_subtask', slug=slug, position=position))
-        return redirect(url_for('student_quiz_result', slug=slug))
+        return _to_quiz_result(slug, position if subtask_id else None)
 
     # Shuffle questions and answers for display
     import random as quiz_random
@@ -8588,6 +8618,8 @@ def student_quiz_result(slug):
         return redirect(url_for('student_klasse', slug=slug))
 
     latest = attempts[0]
+    if request.args.get('status'):
+        return _quiz_status(latest)
     ever_passed = any(a['bestanden'] for a in attempts)
     quiz = _filter_quiz_for_path(json.loads(task['quiz_json']), student)
     antworten = json.loads(latest['antworten_json']) if latest['antworten_json'] else {}
@@ -8603,6 +8635,7 @@ def student_quiz_result(slug):
                            quiz=display_quiz,
                            punkte=latest['punkte'], max_punkte=latest['max_punkte'],
                            bestanden=latest['bestanden'], antworten=antworten,
+                           offen=latest['offen'], waits=_quiz_waits(latest),
                            ever_passed=ever_passed,
                            previous_attempt=attempts[1] if len(attempts) > 1 else None,
                            slug=slug, position=None,
@@ -8641,6 +8674,8 @@ def student_quiz_result_subtask(slug, position):
         return redirect(url_for('student_klasse', slug=slug))
 
     latest = attempts[0]
+    if request.args.get('status'):
+        return _quiz_status(latest)
     ever_passed = models.has_passed_subtask_quiz(task['id'], subtask['id'])
     with models.db_session() as conn:
         subtask_row = conn.execute("SELECT quiz_json FROM subtask WHERE id = ?", (subtask['id'],)).fetchone()
@@ -8659,6 +8694,7 @@ def student_quiz_result_subtask(slug, position):
                            quiz=display_quiz,
                            punkte=latest['punkte'], max_punkte=latest['max_punkte'],
                            bestanden=latest['bestanden'], antworten=antworten,
+                           offen=latest['offen'], waits=_quiz_waits(latest),
                            ever_passed=ever_passed,
                            previous_attempt=attempts[1] if len(attempts) > 1 else None,
                            slug=slug, position=position,

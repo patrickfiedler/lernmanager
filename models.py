@@ -385,6 +385,7 @@ def init_db():
                 antworten_json TEXT,
                 quiz_snapshot_json TEXT,
                 timestamp DATETIME DEFAULT (datetime('now','localtime')),
+                offen INTEGER NOT NULL DEFAULT 0,  -- migrate_105: free-text answers without a verdict
                 FOREIGN KEY (student_task_id) REFERENCES student_task(id) ON DELETE CASCADE
             );
 
@@ -4884,19 +4885,83 @@ def check_task_completion(student_task_id, ignore_final_gate=False):
 
 # ============ Quiz functions ============
 
-def save_quiz_attempt(student_task_id, punkte, max_punkte, antworten_json, subtask_id=None, quiz_snapshot=None):
+def quiz_min_points(max_punkte):
+    """Points needed to pass a quiz (70 %, at least 1)."""
+    return max(1, int(max_punkte * 0.7)) if max_punkte > 0 else 1
+
+
+def save_quiz_attempt(student_task_id, punkte, max_punkte, antworten_json, subtask_id=None, quiz_snapshot=None,
+                      offen=0):
     """Save a quiz attempt. subtask_id=None means topic-level quiz.
     quiz_snapshot: full quiz JSON string at attempt time, for accurate stats lookup.
     """
-    min_punkte = max(1, int(max_punkte * 0.7)) if max_punkte > 0 else 1
-    bestanden = punkte >= min_punkte if max_punkte > 0 else False
+    bestanden = punkte >= quiz_min_points(max_punkte) if max_punkte > 0 else False
     with db_session() as conn:
         cursor = conn.execute('''
-            INSERT INTO quiz_attempt (student_task_id, subtask_id, punkte, max_punkte, bestanden, antworten_json, quiz_snapshot_json, timestamp)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO quiz_attempt (student_task_id, subtask_id, punkte, max_punkte, bestanden, antworten_json, quiz_snapshot_json, timestamp, offen)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
         ''', (student_task_id, subtask_id, punkte, max_punkte, 1 if bestanden else 0, antworten_json,
-              quiz_snapshot, now_local()))
+              quiz_snapshot, now_local(), offen))
         return cursor.lastrowid, bestanden
+
+
+def pending_quiz_attempts():
+    """Attempts with answers still waiting for a verdict, oldest first."""
+    with db_session() as conn:
+        rows = conn.execute(
+            "SELECT qa.id, qa.antworten_json, st.student_id FROM quiz_attempt qa "
+            "JOIN student_task st ON st.id = qa.student_task_id WHERE qa.offen > 0 ORDER BY qa.id"
+        ).fetchall()
+    return [dict(r) for r in rows]
+
+
+def get_quiz_attempt(attempt_id):
+    """One attempt with its student_id, or None."""
+    with db_session() as conn:
+        row = conn.execute(
+            "SELECT qa.*, st.student_id, st.klasse_id FROM quiz_attempt qa "
+            "JOIN student_task st ON st.id = qa.student_task_id WHERE qa.id = ?", (attempt_id,)
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def update_quiz_answer(attempt_id, key, fields, allowed):
+    """The one way a stored free-text answer changes after submit (background
+    grader, teacher, contest). allowed(answer) is checked inside the write
+    transaction: a slow model reply must not overwrite what a teacher decided
+    meanwhile. Points and `bestanden` follow; a quiz once passed stays passed.
+    A quiz that passes now gets its consequences here. Returns True if changed."""
+    with db_session() as conn:
+        conn.execute("UPDATE quiz_attempt SET offen = offen WHERE id = ?", (attempt_id,))  # write lock
+        row = conn.execute("SELECT * FROM quiz_attempt WHERE id = ?", (attempt_id,)).fetchone()
+        if not row:
+            return False
+        antworten = json.loads(row['antworten_json'] or '{}')
+        old = antworten.get(key)
+        if not isinstance(old, dict) or not allowed(old):
+            return False
+        new = {**old, **fields}
+        antworten[key] = new
+        punkte = row['punkte'] + int(bool(new.get('correct'))) - int(bool(old.get('correct')))
+        offen = sum(1 for a in antworten.values() if isinstance(a, dict) and a.get('source') == 'pending')
+        bestanden = bool(row['bestanden']) or punkte >= quiz_min_points(row['max_punkte'])
+        conn.execute("UPDATE quiz_attempt SET antworten_json = ?, punkte = ?, offen = ?, bestanden = ? WHERE id = ?",
+                     (json.dumps(antworten), punkte, offen, int(bestanden), attempt_id))
+    if bestanden and not row['bestanden']:
+        apply_quiz_pass(row['student_task_id'], row['subtask_id'])
+    return True
+
+
+def apply_quiz_pass(student_task_id, subtask_id):
+    """What follows a passed quiz: move on, and close the topic if that was the last thing."""
+    if subtask_id:
+        advance_to_next_subtask(student_task_id, subtask_id)
+    if check_task_completion(student_task_id):
+        mark_task_complete(student_task_id)
+        with db_session() as conn:
+            row = conn.execute("SELECT student_id FROM student_task WHERE id = ?", (student_task_id,)).fetchone()
+        log_analytics_event(event_type='task_complete', user_id=row['student_id'], user_type='student',
+                            metadata={'student_task_id': student_task_id})
 
 
 def get_quiz_attempts(student_task_id, subtask_id=None):
@@ -6860,6 +6925,9 @@ def get_text_quiz_answers(klasse_id=None, only_fallback=False, klasse_ids=None):
             LEFT JOIN subtask sub ON qa.subtask_id = sub.id
             WHERE qa.antworten_json IS NOT NULL
         '''
+        if only_fallback:  # in SQL, so an old open answer does not drop out behind the LIMIT
+            sql += (""" AND (qa.offen > 0 OR qa.antworten_json LIKE '%"source": "fallback"%'"""
+                    """ OR qa.antworten_json LIKE '%"contested": true%')""")
         params = []
         if klasse_id:
             sql += ' AND k.id = ?'
@@ -6900,7 +6968,8 @@ def get_text_quiz_answers(klasse_id=None, only_fallback=False, klasse_ids=None):
                 continue
 
             source = answer.get('source', '')
-            if only_fallback and source != 'fallback':
+            contested = bool(answer.get('contested'))
+            if only_fallback and source not in ('pending', 'fallback') and not contested:
                 continue
 
             # Look up question text by index
@@ -6910,8 +6979,9 @@ def get_text_quiz_answers(klasse_id=None, only_fallback=False, klasse_ids=None):
             except (ValueError, IndexError):
                 question = None
 
-            question_text = question.get('text', '?') if question else '(Frage nicht mehr verfügbar)'
-            question_type = question.get('type', 'fill_blank') if question else '?'
+            # Newer answers carry their own question; older ones are looked up by index.
+            question_text = answer.get('frage') or (question.get('text', '?') if question else '(Frage nicht mehr verfügbar)')
+            question_type = answer.get('art') or (question.get('type', 'fill_blank') if question else '?')
 
             results.append({
                 'attempt_id': row['attempt_id'],
@@ -6928,6 +6998,10 @@ def get_text_quiz_answers(klasse_id=None, only_fallback=False, klasse_ids=None):
                 'correct': answer.get('correct', False),
                 'feedback': answer.get('feedback', ''),
                 'source': source,
+                'key': q_idx_str,
+                'contested': contested,
+                'expected': answer.get('erwartet', ''),
+                'open': source == 'pending' or contested,
             })
 
     return results

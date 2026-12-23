@@ -74,10 +74,14 @@ def teacher(app):
     with models.db_session() as conn:  # raw insert: independent of clean_sammel_text
         zeile = conn.execute("INSERT INTO sammel_zeile (klasse_id, sammel_id, student_id, text) "
                              "VALUES (?, 'schulweg', ?, 'x')", (other, student)).lastrowid
+    with models.db_session() as conn:
+        st = conn.execute("SELECT id FROM student_task WHERE student_id = ?", (student,)).fetchone()['id']
+    quiz_id, _ = models.save_quiz_attempt(st, 0, 1, json.dumps(
+        {"0": {"text": "x", "source": "pending", "correct": False}}), offen=1)
     client = app.test_client()
     with client.session_transaction() as sess:
         sess["admin_id"] = teacher['id']
-    return client, {'klasse_id': other, 'student_id': student, 'unterricht_id': unterricht,
+    return client, {'quiz_id': quiz_id, 'frage': 0, 'klasse_id': other, 'student_id': student, 'unterricht_id': unterricht,
                     'attempt_id': attempt, 'answer_id': answer, 'flag_id': flag,
                     'checkpoint_id': sub, 'run_id': run, 'result_id': result,
                     'relpath': f'{run}/fremd.fritz/001.jpg', 'filename': 'grades.csv',

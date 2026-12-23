@@ -11,7 +11,7 @@
         <div class="flex gap-1 flex-center">
             <label for="filter"><strong>Anzeige:</strong></label>
             <select name="filter" id="filter">
-                <option value="review" {{ 'selected' if filter_mode == 'review' }}>Zur Prüfung (Fallback)</option>
+                <option value="review" {{ 'selected' if filter_mode == 'review' }}>Offen (ungeprüft, angefochten)</option>
                 <option value="all" {{ 'selected' if filter_mode == 'all' }}>Alle Textantworten</option>
             </select>
             <label for="klasse_id"><strong>Klasse:</strong></label>
@@ -49,13 +49,15 @@
             <tr>
                 <td style="font-size: 0.85rem;">{{ a.timestamp[:16] }}</td>
                 <td>{{ a.student_name }}</td>
-                <td>{{ a.klasse_name }}</td>
+                <td>{{ a.klasse_name }}{% if a.contested %} <span class="badge badge-danger">angefochten</span>{% endif %}</td>
                 <td>
                     {{ a.task_name }}{% if a.subtask_name %} / {{ a.subtask_name }}{% endif %}
                 </td>
                 <td style="font-size: 0.9rem;">{{ a.question_text }}</td>
                 <td>
-                    {% if a.correct %}
+                    {% if a.source == 'pending' %}
+                        <span title="Noch nicht geprüft">&#x23F3;</span>
+                    {% elif a.correct %}
                         <span title="Richtig">&#x2705;</span>
                     {% else %}
                         <span title="Falsch">&#x274C;</span>
@@ -64,10 +66,23 @@
                     {% if a.feedback %}
                         <div style="font-size: 0.8rem; color: #666; margin-top: 0.25rem;">{{ a.feedback }}</div>
                     {% endif %}
+                    {% if a.open %}
+                        {% if a.expected %}<div style="font-size: 0.8rem; margin-top: 0.25rem;"><strong>Erwartet:</strong> {{ a.expected }}</div>{% endif %}
+                        <form method="POST" action="{{ url_for('admin_quiz_urteil', quiz_id=a.attempt_id, frage=a.key|int) }}" style="margin-top: 0.25rem;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="hidden" name="klasse_id" value="{{ klasse_id or '' }}">
+                            <button type="submit" name="richtig" value="1" class="btn btn-success btn-sm">Richtig</button>
+                            <button type="submit" name="richtig" value="0" class="btn btn-secondary btn-sm">Falsch</button>
+                        </form>
+                    {% endif %}
                 </td>
                 <td>
                     {% if a.source == 'fallback' %}
                         <span class="badge badge-warning">Fallback</span>
+                    {% elif a.source == 'pending' %}
+                        <span class="badge badge-warning">Offen</span>
+                    {% elif a.source == 'teacher' %}
+                        <span class="badge badge-success">Lehrkraft</span>
                     {% elif a.source == 'llm' %}
                         <span class="badge badge-info">LLM</span>
                     {% elif a.source == 'match' %}

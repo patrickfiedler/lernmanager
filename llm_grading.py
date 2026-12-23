@@ -156,12 +156,14 @@ def _remember_logprobs_unsupported():
         _logprobs_unsupported = True
 
 
-def _get_client():
-    """Return a cached OpenAI-compatible client for the configured endpoint."""
+def _get_client(base_url=None, api_key=None):
+    """Return a cached OpenAI-compatible client, by default for the main endpoint."""
     from openai import OpenAI
-    if not config.LLM_BASE_URL:
+    if not base_url:
+        base_url, api_key = config.LLM_BASE_URL, config.LLM_API_KEY
+    if not base_url:
         raise ValueError("LLM_BASE_URL must be set")
-    key = (config.LLM_BASE_URL, config.LLM_API_KEY)
+    key = (base_url, api_key)
     client = _client_cache.get(key)
     if client is None:
         with _client_lock:
@@ -169,7 +171,7 @@ def _get_client():
             # this one waited.
             client = _client_cache.get(key)
             if client is None:
-                client = OpenAI(base_url=config.LLM_BASE_URL, api_key=config.LLM_API_KEY)
+                client = OpenAI(base_url=base_url, api_key=api_key)
                 _client_cache[key] = client
     return client
 
@@ -261,14 +263,14 @@ def _token_usage(response):
 
 
 def _record_call(student_id, usage_tag, started, *, prompt_version=None, usage=None,
-                 error=None):
+                 error=None, model=None):
     """One llm_usage row with call metadata (migrate_082). error = None means success;
     a failed call is recorded with ok=0 and does not count against the rate limit.
     Nothing is recorded without a student (llm_usage.student_id is NOT NULL)."""
     if student_id is None:
         return
     models.record_llm_usage(
-        student_id, usage_tag, model=config.LLM_MODEL, prompt_version=prompt_version,
+        student_id, usage_tag, model=model or config.LLM_MODEL, prompt_version=prompt_version,
         latency_ms=round((time.monotonic() - started) * 1000),
         ok=error is None, error=error, **(usage or {}))
 
@@ -473,7 +475,7 @@ ARTIFACT_CHECKLIST_SYSTEM_PROMPT = (
 
 
 def grade_answer(question_text, expected_or_rubric, student_answer, student_id=None,
-                  usage_tag='llm_grading', strict=False):
+                  usage_tag='llm_grading', strict=False, background=False):
     """Grade a free-text answer using LLM.
 
     Args:
@@ -481,6 +483,8 @@ def grade_answer(question_text, expected_or_rubric, student_answer, student_id=N
         expected_or_rubric: Expected answer or grading rubric (sent to LLM)
         student_answer: Student's text answer (sent to LLM)
         student_id: For rate limiting only (NOT sent to LLM)
+        background: nobody is waiting on this request (quiz_async.py): longer timeout,
+            and the quiz endpoint if one is set (config.LLM_QUIZ_BASE_URL).
         usage_tag: llm_usage bucket to rate-limit and record against -- callers whose
             calls must not share a budget with casual warmup/practice use (e.g. Chemie
             checkpoint quizzes) pass their own tag (see models.check_llm_rate_limit).
@@ -517,27 +521,35 @@ def grade_answer(question_text, expected_or_rubric, student_answer, student_id=N
         system_prompt, timeout = SYSTEM_PROMPT, config.LLM_TIMEOUT
         want_confidence = False
 
+    model, backend, provider = config.LLM_MODEL, None, config.LLM_PROVIDER
+    if background:
+        timeout = config.LLM_QUIZ_TIMEOUT
     prompt_version = prompt_version_for(system_prompt)
     started = time.monotonic()
     try:
+        if background and config.LLM_QUIZ_BASE_URL:
+            model, provider = config.LLM_QUIZ_MODEL, 'quiz'
+            backend = (_get_client(config.LLM_QUIZ_BASE_URL, config.LLM_QUIZ_API_KEY),
+                       _reasoning_kwargs(model))
         llm_response = _call_llm(question_text, expected_or_rubric, student_answer,
-                                 system_prompt, timeout, want_confidence=want_confidence)
+                                 system_prompt, timeout, want_confidence=want_confidence,
+                                 model=model, backend=backend)
         if llm_response is None:
             print(f"LLM grading ({usage_tag}): response was not valid JSON", file=sys.stderr)
             _record_call(student_id, usage_tag, started, prompt_version=prompt_version,
-                         error='invalid_response')
+                         error='invalid_response', model=model)
             return fallback
         _record_call(student_id, usage_tag, started, prompt_version=prompt_version,
-                     usage=llm_response.pop("usage", None))
+                     usage=llm_response.pop("usage", None), model=model)
         llm_response["source"] = "llm"
-        llm_response["llm_provider"] = config.LLM_PROVIDER
-        llm_response["llm_model"] = config.LLM_MODEL
+        llm_response["llm_provider"] = provider
+        llm_response["llm_model"] = model
         llm_response["prompt_version"] = prompt_version
         return llm_response
     except Exception as e:
         print(f"LLM grading error ({usage_tag}): {type(e).__name__}: {e}", file=sys.stderr)
         _record_call(student_id, usage_tag, started, prompt_version=prompt_version,
-                     error=type(e).__name__)
+                     error=type(e).__name__, model=model)
         return fallback
 
 

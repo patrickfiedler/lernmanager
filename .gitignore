@@ -36,6 +36,7 @@
 !/quiz_grading.py
 !/artifact_checker.py
 !/feedback_sender.py
+!/quiz_async.py
 !/artifact_processor.py
 !/checkpoint_questions.py
 !/grading_window.py

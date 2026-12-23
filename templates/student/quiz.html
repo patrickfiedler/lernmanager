@@ -94,6 +94,15 @@ document.querySelectorAll('.qi-container').forEach(function (container) {
     sync();   // an untouched ordering question still has an order to submit
 });
 
+// One click sends; a second one would grade everything twice.
+var quizForm = document.querySelector('form[method="POST"] .quiz-question').closest('form');
+quizForm.addEventListener('submit', function () {
+    var button = quizForm.querySelector('button[type="submit"]');
+    button.disabled = true;
+    button.textContent = 'Wird gesendet …';
+});
+window.addEventListener('pageshow', function (e) { if (e.persisted) location.reload(); });
+
 function uncheckOthers(checkbox) {
     if (checkbox.checked) {
         const name = checkbox.name;

@@ -128,6 +128,15 @@ LLM_BASE_URL = os.environ.get('LLM_BASE_URL', None)
 # Model choice and switching: docs/2026-09-10-llm-modellwechsel-lehren.md
 LLM_MODEL = os.environ.get('LLM_MODEL', 'Qwen3.5-397B-A17B')
 LLM_TIMEOUT = 5  # seconds (quiz grading — short answers)
+
+# Quiz free text is graded after the submit (quiz_async.py), so it may use a slow
+# model. Set LLM_QUIZ_BASE_URL + LLM_QUIZ_MODEL (e.g. the school server) to grade
+# quizzes there; leave unset to use the endpoint above. One or the other, no
+# automatic failover: an answer that cannot be graded waits and is tried again.
+LLM_QUIZ_BASE_URL = os.environ.get('LLM_QUIZ_BASE_URL', None)
+LLM_QUIZ_API_KEY = os.environ.get('LLM_QUIZ_API_KEY', '') or 'none'
+LLM_QUIZ_MODEL = os.environ.get('LLM_QUIZ_MODEL', '')
+LLM_QUIZ_TIMEOUT = 60  # seconds per answer, in the background
 # Checkpoint answers are longer, multi-sentence explanations graded against the
 # stricter CHECKPOINT_SYSTEM_PROMPT, and they feed a real grade -- a timeout there
 # costs an attempt rather than a practice retry, so they get more room than the 5s

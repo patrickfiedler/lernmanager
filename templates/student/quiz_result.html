@@ -4,7 +4,10 @@
 
 {% block content %}
 <div class="text-center mb-2">
-    {% if bestanden %}
+    {% if offen and not bestanden %}
+    <h1>⏳ Wird noch geprüft</h1>
+    <p style="font-size: 1.5rem;">Bisher {{ punkte }} von {{ max_punkte }} Punkten.</p>
+    {% elif bestanden %}
     <h1>🎉 Bestanden!</h1>
     <p class="text-success" style="font-size: 1.5rem;">Du hast {{ punkte }} von {{ max_punkte }} Punkten erreicht.</p>
     {% elif punkte > 0 and punkte * 2 >= max_punkte %}
@@ -14,7 +17,13 @@
     <h1>📚 Noch nicht ganz.</h1>
     <p style="font-size: 1.5rem;">Du hast {{ punkte }} von {{ max_punkte }} Punkten erreicht.</p>
     {% endif %}
-    {% if not bestanden %}
+    {% if offen %}
+    <div class="alert alert-info" id="quiz-offen" data-offen="{{ offen }}" style="margin-top: 1rem;">
+        ⏳ {{ offen }} {{ 'Antwort wird' if offen == 1 else 'Antworten werden' }} noch von der KI geprüft. Das kann ein paar Minuten dauern.
+        Die Seite aktualisiert sich von selbst. Du kannst auch weiterarbeiten und später wiederkommen.
+    </div>
+    {% endif %}
+    {% if not bestanden and not waits %}
     {% if ever_passed %}
     <div class="alert alert-success" style="margin-top: 1rem;">✅ Du hast dieses Quiz bereits bestanden — dieser Durchlauf zählt nur als Übung.</div>
     {% else %}
@@ -22,7 +31,7 @@
     <p>{{ min_richtig }} von {{ max_punkte }} richtig = bestanden.</p>
     {% endif %}
     {% endif %}
-    {% if previous_attempt %}
+    {% if previous_attempt and not offen %}
     {% set prozent = ((punkte / max_punkte) * 100)|int %}
     {% set previous_prozent = ((previous_attempt.punkte / previous_attempt.max_punkte) * 100)|int %}
     {% if prozent > previous_prozent %}
@@ -35,7 +44,7 @@
         Du hast die gleiche Punktzahl wie beim letzten Mal. Schau dir die Antworten unten an und versuche es noch einmal!
     </div>
     {% endif %}
-    {% elif not bestanden and not ever_passed %}
+    {% elif not bestanden and not ever_passed and not offen %}
     <p style="margin-top: 0.5rem; color: #374151;">Du kannst es so oft versuchen, wie du möchtest — schau dir die richtigen Antworten unten an und versuch es nochmal. Du schaffst das! 🚀</p>
     {% endif %}
 </div>
@@ -67,7 +76,11 @@
         {% endif %}
         {% elif question.type in ['fill_blank', 'short_answer'] %}
         {# Free-text answer with LLM feedback #}
-        {% if user_answer is mapping %}
+        {% if user_answer is mapping and user_answer.source == 'pending' %}
+        <div class="quiz-option selected" style="border-left: 4px solid var(--warning-color, #ffc107); padding-left: 1rem; background: #fff8e1;">
+            ⏳ <strong>Deine Antwort:</strong> {{ user_answer.text }} <span class="text-muted">– wird noch geprüft</span>
+        </div>
+        {% elif user_answer is mapping %}
         <div class="quiz-option selected {% if user_answer.correct %}text-success{% else %}text-danger{% endif %}" style="border-left: 4px solid {% if user_answer.correct %}var(--success-color, #28a745){% else %}var(--danger-color, #dc3545){% endif %}; padding-left: 1rem;">
             {% if user_answer.correct %}✅{% else %}❌{% endif %} <strong>Deine Antwort:</strong> {{ user_answer.text or '(keine Antwort)' }}
         </div>
@@ -120,7 +133,7 @@ Deine Antwort: {{ user_answer.text }}</div>
         {# Rückverweis: where to read it up, next to the solution, not instead of it
            (Patrick, 2026-10-01). Only on a wrong answer. #}
         {% if question.rueckverweis %}
-        {% if user_answer is mapping %}{% set q_wrong = not user_answer.correct %}
+        {% if user_answer is mapping %}{% set q_wrong = not user_answer.correct and user_answer.source != 'pending' %}
         {% else %}{% set q_wrong = question.type == 'multiple_choice' and user_answer|sort != question.correct|sort %}{% endif %}
         {% if q_wrong %}
         <div class="quiz-option" style="border-left: 4px solid var(--info-color, #17a2b8); padding-left: 1rem; background: #e8f4fd;">
@@ -133,7 +146,9 @@ Deine Antwort: {{ user_answer.text }}</div>
 </div>
 
 <div>
-    {% if not bestanden and not ever_passed %}
+    {% if waits and not ever_passed %}
+    <a href="{{ url_for('student_klasse', slug=slug, aufgabe=position) if position else url_for('student_klasse', slug=slug) }}" class="btn btn-primary btn-block btn-lg">← Zurück zur Aufgabe</a>
+    {% elif not bestanden and not ever_passed %}
     <a href="{% if position %}{{ url_for('student_quiz_subtask', slug=slug, position=position) }}{% else %}{{ url_for('student_quiz', slug=slug) }}{% endif %}" class="btn btn-primary btn-block btn-lg">🔄 Erneut versuchen</a>
     <a href="{{ url_for('student_klasse', slug=slug, aufgabe=position) if position else url_for('student_klasse', slug=slug) }}" class="btn btn-secondary mt-1" style="display: inline-block;">← Zurück zur Aufgabe</a>
     {% else %}
@@ -154,4 +169,24 @@ Deine Antwort: {{ user_answer.text }}</div>
     <a href="{% if position %}{{ url_for('student_quiz_subtask', slug=slug, position=position) }}{% else %}{{ url_for('student_quiz', slug=slug) }}{% endif %}" class="btn btn-secondary mt-1" style="display: inline-block;">🔄 Nochmal üben</a>
     {% endif %}
 </div>
+{% endblock %}
+
+{% block scripts %}
+// Waiting for the model: reload once an answer got its verdict.
+(function () {
+    var box = document.getElementById('quiz-offen');
+    if (!box) return;
+    var url = location.pathname + '?status=1', asked = 0;
+    function ask() {
+        asked += 1;
+        fetch(url, {headers: {'Accept': 'application/json'}})
+            .then(function (r) { return r.json(); })
+            .then(function (d) {
+                if (String(d.offen) !== box.dataset.offen) location.reload();
+                else setTimeout(ask, asked < 20 ? 3000 : 15000);
+            })
+            .catch(function () { setTimeout(ask, 15000); });
+    }
+    setTimeout(ask, 2000);
+})();
 {% endblock %}
