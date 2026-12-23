@@ -39,6 +39,10 @@ def test_unexpected_extension_becomes_bin(db, tmp_path):
         assert os.listdir(_artifact_upload_dir()) == [f"{sid}_{tid}.bin"], name
 
 
+# SQLite's side files stay while the connection is kept open (models._give_back)
+DB_FILES = {"test.db", "test.db-wal", "test.db-shm"}
+
+
 def test_crafted_names_stay_inside_the_directory(db, tmp_path):
     """Names built to put a path separator into the extension must not write
     outside artefakte/ -- nor blow up the request."""
@@ -48,11 +52,11 @@ def test_crafted_names_stay_inside_the_directory(db, tmp_path):
                  "q.p/../../ESCAPED2"]:
         _save_artifact_file(sid, tid, stid, b"x", name)
         written = {p.name for p in tmp_path.rglob("*") if p.is_file()}
-        assert written <= {f"{sid}_{tid}.bin", "test.db"}, name
+        assert written <= {f"{sid}_{tid}.bin"} | DB_FILES, name
 
     # Nothing was created anywhere but inside the artefakte directory
     outside = [p for p in tmp_path.rglob("*")
-               if p.is_file() and p.name != "test.db"
+               if p.is_file() and p.name not in DB_FILES
                and p.parent != tmp_path / "uploads" / "artefakte"]
     assert outside == []
 

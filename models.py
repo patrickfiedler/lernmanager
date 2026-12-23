@@ -9,6 +9,8 @@ from hashlib import sha256
 import unicodedata
 import uuid
 from contextlib import contextmanager
+import threading
+import weakref
 from datetime import datetime, timedelta
 from urllib.parse import urlparse
 import urllib.request
@@ -113,9 +115,30 @@ def local_cutoff(**delta):
     return (base - timedelta(**delta)).strftime('%Y-%m-%d %H:%M:%S')
 
 
+class _Connection(sqlite3.Connection):
+    """Knows its cursors, so a reused connection can close them. A half-read
+    query would otherwise keep showing the data as it was back then."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.cursors = weakref.WeakSet()
+
+    def cursor(self):
+        cursor = super().cursor()
+        self.cursors.add(cursor)
+        return cursor
+
+    # sqlite3's own execute() does not go through cursor()
+    def execute(self, *args):
+        return self.cursor().execute(*args)
+
+    def executemany(self, *args):
+        return self.cursor().executemany(*args)
+
+
 def get_db():
     """Get database connection with optimized performance settings."""
-    conn = sqlite3.connect(config.DATABASE)
+    conn = sqlite3.connect(config.DATABASE, factory=_Connection)
     conn.row_factory = sqlite3.Row
     # Performance optimizations for analytics logging
     # WAL mode: Write-Ahead Logging improves write concurrency and reduces fsync calls
@@ -134,6 +157,33 @@ def request_is_read_only():
     return has_request_context() and g.get('read_only', False)
 
 
+# One spare connection per thread. Opening one costs about 1 ms (SQLite reads the
+# whole schema again), and a page asks for up to 170.
+_spare = threading.local()
+
+
+def _borrow():
+    """The thread's spare connection, or a new one if it is in use (nested
+    db_session) or belongs to another database file (tests)."""
+    path, conn = getattr(_spare, 'entry', (None, None))
+    _spare.entry = (None, None)
+    if path == config.DATABASE:
+        return conn
+    if conn is not None:
+        conn.close()
+    return get_db()
+
+
+def _give_back(conn):
+    for cursor in list(conn.cursors):
+        cursor.close()
+    # An open transaction here means neither commit nor rollback ran: drop it
+    if getattr(_spare, 'entry', (None, None))[1] is None and not conn.in_transaction:
+        _spare.entry = (config.DATABASE, conn)
+    else:
+        conn.close()
+
+
 @contextmanager
 def db_session(always_commit=False):
     """Context manager for database operations.
@@ -142,7 +192,7 @@ def db_session(always_commit=False):
     page that writes on GET (material variants, warm-up questions) shows what it
     would show but changes nothing. always_commit=True is for the error log only.
     """
-    conn = get_db()
+    conn = _borrow()
     try:
         yield conn
         if request_is_read_only() and not always_commit:
@@ -153,7 +203,7 @@ def db_session(always_commit=False):
         conn.rollback()
         raise
     finally:
-        conn.close()
+        _give_back(conn)
 
 
 def init_db():
